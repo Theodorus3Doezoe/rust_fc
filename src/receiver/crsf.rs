@@ -1,12 +1,16 @@
 use core::sync::atomic::AtomicU32;
+use core::sync::atomic::Ordering;
 
 use super::receiver::{RcChannels, Receiver};
 use crate::state::FlightMode;
+use crate::state::SYSTEM;
+use crate::state::State;
 use crate::sync::FILTER_CUTOFFS;
 use crate::sync::LAST_SMP;
 use crate::sync::PING_SIGNAL;
 use crate::sync::PidTune;
 use crate::sync::STREAM_ATOMICBOOL;
+use crate::sync::TUNE_DIRTY;
 use crate::sync::TUNING_CHANNEL;
 use crate::sync::TunAck;
 use crate::types::Rates;
@@ -66,10 +70,6 @@ impl<U: UartRead> Receiver for CrsfReceiver<U> {
                 match res {
                     Ok(raw) => {
                         let data_id = raw.data().get(2);
-                        if data_id.copied() != Some(0x16) {
-                            defmt::info!("CRSF: id: {}", data_id)
-                        };
-
                         match data_id {
                             Some(0x16) => {
                                 let ch = Packet::from_raw(&raw);
@@ -79,7 +79,6 @@ impl<U: UartRead> Receiver for CrsfReceiver<U> {
                                     Err(e) => {
                                         defmt::warn!("crsf: {}", defmt::Debug2Format(&e))
                                     }
-                                    _ => {}
                                 }
                             }
                             Some(0x7a) => {
@@ -117,10 +116,19 @@ impl<U: UartRead> Receiver for CrsfReceiver<U> {
                                                     match msg {
                                                         TuneMsg::SetPid { axis, kp, ki, kd } => {
                                                             let idx = axis as usize;
-                                                            let ok = idx < PID_VALS.len();
-                                                            if !ok {
+                                                            let axis_ok = idx < PID_VALS.len();
+                                                            let armed =
+                                                                SYSTEM.get_state() == State::Armed;
+                                                            let ok = axis_ok && !armed;
+
+                                                            if !axis_ok {
                                                                 defmt::warn!(
                                                                     "crsf: SetPid as buiten bereik: {}",
+                                                                    axis
+                                                                );
+                                                            } else if armed {
+                                                                defmt::warn!(
+                                                                    "crsf: SetPid genegeerd (armed), as: {}",
                                                                     axis
                                                                 );
                                                             }
@@ -131,6 +139,8 @@ impl<U: UartRead> Receiver for CrsfReceiver<U> {
                                                                     ki,
                                                                     kd,
                                                                 });
+                                                                TUNE_DIRTY
+                                                                    .store(true, Ordering::Release);
 
                                                                 PID_VALS[idx].get()
                                                             } else {
@@ -151,21 +161,27 @@ impl<U: UartRead> Receiver for CrsfReceiver<U> {
                                                             }
                                                         }
                                                         TuneMsg::SetFilter { gyro, lpf1, lpf2 } => {
-                                                            let ok = FILTER_CUTOFFS.len() == 3;
-                                                            if ok {
-                                                                for (slot, v) in FILTER_CUTOFFS
-                                                                    .iter()
-                                                                    .zip([gyro, lpf1, lpf2])
-                                                                {
-                                                                    slot.set(v);
-                                                                }
-                                                            }
+                                                            // TODO To be further implemented
+                                                            // for (slot, v) in FILTER_CUTOFFS
+                                                            //     .iter()
+                                                            //     .zip([gyro, lpf1, lpf2])
+                                                            // {
+                                                            //     slot.set(v);
+                                                            // }
+                                                            // TUNE_DIRTY
+                                                            //     .store(true, Ordering::Release);
+                                                            defmt::warn!(
+                                                                "crsf: SetFilter genegeerd (niet live): gyro {}, lpf1 {}, lpf2 {}",
+                                                                gyro,
+                                                                lpf1,
+                                                                lpf2
+                                                            );
 
                                                             let ack = TunAck::Filter {
                                                                 gyro: FILTER_CUTOFFS[0].get(),
                                                                 lpf1: FILTER_CUTOFFS[1].get(),
                                                                 lpf2: FILTER_CUTOFFS[2].get(),
-                                                                ok,
+                                                                ok: false,
                                                             };
 
                                                             if TUNING_CHANNEL.try_send(ack).is_err()

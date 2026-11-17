@@ -1,7 +1,9 @@
+use core::sync::atomic::Ordering;
+
 use embassy_time::{Duration, Instant, Ticker};
 
 use crate::filters::rpm_filter::{self, RpmFilter};
-use crate::sync::AtomicPid;
+use crate::sync::{AtomicPid, TUNE_DIRTY};
 use crate::{
     config::{Frame, GYRO_FILTER_CUTOFF_HZ, Imu, MOTOR_POLE_PAIRS, RATE_FREQ_HZ, frame, imu},
     controllers::{pid_controller::PidConfig, rate_pid::RatePID},
@@ -38,7 +40,6 @@ pub async fn rate_task(
 
     let times_a_sec = 0.5;
     let print_after_ticks = RATE_FREQ_HZ as f32 / times_a_sec;
-    let mut prev_state: State = SYSTEM.get_state();
 
     loop {
         ticker.next().await;
@@ -72,25 +73,20 @@ pub async fn rate_task(
 
         let mut telemetry: Option<(Rates, Rates, FrameOutput)> = None;
         let current_state = SYSTEM.get_state();
-        let state_changed = current_state != prev_state;
 
-        prev_state = current_state;
+        if TUNE_DIRTY.load(Ordering::Relaxed) {
+            TUNE_DIRTY.swap(false, Ordering::Acquire);
+            let gains = [
+                PID_VALS[ROLL_AXIS].get(),
+                PID_VALS[PITCH_AXIS].get(),
+                PID_VALS[YAW_AXIS].get(),
+            ];
+            rate_pids.set_all(gains);
+            defmt::info!("[RATE]: Pid vals updated to: {}", gains);
+        }
 
         match current_state {
             State::Armed => {
-                if state_changed {
-                    let gains = [
-                        PID_VALS[ROLL_AXIS].get(),
-                        PID_VALS[PITCH_AXIS].get(),
-                        PID_VALS[YAW_AXIS].get(),
-                    ];
-                    rate_pids.set_all(gains);
-                    defmt::info!(
-                        "[RATE]: State changed to armed, pid vals updated to: {}",
-                        gains
-                    );
-                }
-
                 let sp = rate_setpoints.get();
 
                 let pid = rate_pids.update(sp, filtered_gyro, RATE_DT);

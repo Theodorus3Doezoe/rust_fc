@@ -149,6 +149,7 @@ pub static FILTER_CUTOFFS: [AtomicF32; 3] = [
 ];
 
 pub static STREAM_ATOMICBOOL: AtomicBool = AtomicBool::new(false);
+pub static TUNE_DIRTY: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 pub enum TunAck {
