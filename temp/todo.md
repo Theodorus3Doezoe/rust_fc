@@ -101,3 +101,58 @@ Ontwerp bewezen in source, contract vastgelegd. Regels: alleen disarmed + bench,
       crc32: u32,      // crc over alles hierboven, excl. zichzelf
   }
   ```
+
+## E. Centrale logger (type × level → sink + conditie)
+
+Doel: elke call-site logt één keer met zijn eigen **type** en een **level**; één log-task
+bepaalt centraal of, waar en hoe het weg gaat. Later iets uitzetten of omleiden = alleen
+de policy-tabel aanpassen, geen call-site.
+
+- [ ] `logging/mod.rs`: `LogSource` (`Rate`, `Attitude`, `Rx`, `Tx`, `Esc`, `Safety`, `Filters`, `Frame`, `Usb`, `Boot`)
+- [ ] `LogLevel` (`Error`, `Warn`, `Info`, `Debug`, `Trace`) + `LogSink` als bitflags
+      (`Rtt`, `Usb`, `Sd`, `Crsf`, `Blackbox`)
+- [ ] `LogEvent` als **getypte enum-varianten met velden** (`Rates`, `f32`, `u32`, `Option<…>`),
+      geen format-strings: een `&str`/closure past niet door een `Channel` en defmt-strings
+      zijn op de host niet te lezen. Payload numeriek houden; tekst komt uit de renderer.
+      `#[derive(defmt::Format)]` erop, dan is de RTT-sink één `defmt::info!("{}", ev)`.
+- [ ] logger-handles per type: `static RATE_LOG: Logger = Logger::new(LogSource::Rate);`
+      → `RATE_LOG.log(LogLevel::Debug, LogEvent::RateTick { … })` (type zit in de handle,
+      level per call)
+- [ ] `LOG_CHANNEL: Channel<_, LogEvent, 32>` + **`try_send` only** (nooit `await` in de
+      8 kHz-loop), per-source rate-limit (max 1 event per N ms) en een drop-teller bij volle channel
+- [ ] `tasks/log.rs`: enige consumer; per `(source, level)` een regel met sink-masker +
+      optionele `Gate` (`Always` / `DisarmedOnly` / `ArmedOnly` / `Streaming` /
+      `StreamingAndDisarmed`) — gate is data, geen closure, zodat hij aanpasbaar blijft
+- [ ] sinks in deze volgorde: RTT (nu, via defmt) → USB-CDC (postcard, sluit aan op
+      `tasks/usb.rs`) → SD → CRSF (ELRS is te traag, alleen Error/Warn)
+- [ ] migratie call-sites: `rate.rs` → `attitude.rs` → `rx.rs`/`tx.rs` → `esc_telemetry.rs`
+- [ ] voorbeeld-policy die dit moet kunnen: alle `Info` van `Rx`/`Tx` → RTT + SD;
+      `Debug` van `Rate`/`Attitude` alleen bij `StreamingAndDisarmed`; `Error` altijd → alle sinks
+- [ ] meten: `try_send`-kosten in de rate-loop (< ~1 µs), geen allocatie, geen `format!`
+
+## F. Centrale safety manager
+
+Nu versplinterd: `rx.rs:30/35` zet Armed/Disarmed en `RX_LOST` (wordt **nooit gewist**),
+`rate.rs:56` zet Failsafe bij IMU-fout, `attitude.rs:87` zet `TOO_TILTED`,
+`platform.rs:39` zet `CALIBRATING`, `main.rs:74` zet Disarmed. `SYSTEM.set_failsafe()` wordt
+nergens aangeroepen en `SYSTEM.can_arm()` (`state.rs:138`) is dood. Gevolg: bij
+linkverlies gaat de state niet naar Failsafe (motoren houden hun laatste throttle) en
+`RX_LOST` blijft daarna eeuwig staan.
+
+- [ ] `tasks/safety.rs` wordt de **enige** eigenaar van `SYSTEM.set_state()`; alle andere
+      taken rapporteren alleen feiten (frame ontvangen, IMU-fout, tilt, calibratie klaar)
+- [ ] inputs centraliseren: tijdstip laatste RC-frame (`Instant`, niet alleen `LAST_SMP`),
+      arm-schakelaar, throttle, IMU-ok, calibratie, tilt, systeemfouten (later: accu, baro)
+- [ ] één timeout-/overgangstabel: link-timeout (200 ms → Failsafe), arm-hold (2000 ms,
+      staat al uitgecommentarieerd in `rx.rs:15`), `FailsafeAction` (`Land`/`None`),
+      herarm-regel (na failsafe eerst schakelaar los, daarna pas weer arm)
+- [ ] guards op één plek: `can_arm()` + throttle < 0.05 + RX vers + gekalibreerd + niet te scheef
+- [ ] foutflags consequent zetten **en wissen**; elke overgang loggen via `SAFETY_LOG`
+      (`LogSource::Safety`, `Info`/`Warn`) — koppelt direct aan §E
+- [ ] rate-loop blijft alleen `get_state()` lezen (lock-free, geen `await`, geen policy-logica)
+- [ ] test-matrix: link weg tijdens armed → motoren stoppen + Failsafe; IMU-fout idem;
+      throttle hoog bij arm → geen arm; scheef bij arm → geen arm; disarm → herarm pas na
+      schakelaar los
+
+Volgorde: **F vóór de volgende vluchttest**, **E incrementeel** (RTT eerst, daarna USB).
+E en F delen de `Safety`-bron, dus F na E of samen beginnen.

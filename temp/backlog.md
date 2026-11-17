@@ -10,13 +10,11 @@
 - Plan: rate-loop (8 kHz) naar interrupt-executor met hoge prioriteit, de rest (rx/usb/telemetry) op thread-mode
 - Let op: shared state (`AtomicF32`/`SYSTEM`) blijft werken, maar blokkeer-niks in interrupt-context (geen `await` op langdurige dingen)
 
-## Logger-abstractie
-- Eén trait (bv `Logger`: `log_attitude()`, `log_esc()`, `log_event()`) met meerdere sinks erachter:
-  - defmt/RTT (nu, debuggen via probe)
-  - USB-CDC (live naar TUI)
-  - blackbox (RAM/flash-ringbuffer, dumpen na vlucht)
-  - CRSF-telemetrie terug over ELRS (later, via geparkeerde tx-helft)
-- Doel: call-sites (`rate.rs`, `attitude.rs`) loggen één keer, backlog-items kiezen per sink aan/uit zonder die code aan te raken
+## Logger-sinks (ontwerp staat in `temp/todo.md` §E)
+- Het centrale `type × level → sink`-ontwerp is verplaatst naar de todo; hier alleen de sinks die later komen:
+  - blackbox: RAM/flash-ringbuffer, dumpen na vlucht (binair, zelfde `LogEvent`-payload als USB)
+  - CRSF-telemetrie terug over ELRS: alleen `Error`/`Warn`, downlink is enkele frames/sec
+- RTT blijft de primaire debug-sink tot USB-CDC werkt
 
 ## FFT-notch (Betaflight-stijl dynamic notch)
 - Bestaande RPM-notch volgt ESC-toerental; deze analyseert het **gyrosignaal zelf**: `no_std`-FFT (bv `microfft`) op gedecimeerde gyrodata + piekdetectie → notches op de luidste pieken

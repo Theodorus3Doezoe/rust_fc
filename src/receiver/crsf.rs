@@ -60,7 +60,7 @@ impl<U: UartRead> Receiver for CrsfReceiver<U> {
                 Ok(()) => self.parser.push_bytes(&self.buf),
                 Err(e) => Err(CrsfError::Uart(e))?,
             }
-
+            let mut latest: Option<RcChannels> = None;
             //
             while let Some(res) = self.parser.next_raw_packet() {
                 match res {
@@ -69,11 +69,13 @@ impl<U: UartRead> Receiver for CrsfReceiver<U> {
                         if data_id.copied() != Some(0x16) {
                             defmt::info!("CRSF: id: {}", data_id)
                         };
+
                         match data_id {
                             Some(0x16) => {
                                 let ch = Packet::from_raw(&raw);
                                 match ch {
-                                    Ok(Packet::RcChannels(ch)) => return Ok(map_channels(&ch)),
+                                    Ok(Packet::RcChannels(ch)) => latest = Some(map_channels(&ch)),
+                                    Ok(_) => {}
                                     Err(e) => {
                                         defmt::warn!("crsf: {}", defmt::Debug2Format(&e))
                                     }
@@ -219,6 +221,9 @@ impl<U: UartRead> Receiver for CrsfReceiver<U> {
                     Err(e) => {
                         defmt::warn!("CRSF: PacketError: {}", defmt::Debug2Format(&e))
                     }
+                }
+                if let Some(ch) = latest {
+                    return Ok(ch);
                 }
             }
         }
