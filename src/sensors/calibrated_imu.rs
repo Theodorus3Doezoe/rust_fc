@@ -63,6 +63,7 @@ where
     I: Imu<SPI>,
     SPI: SpiDevice,
 {
+    const SAMPLE_RATE_HZ: u16 = I::SAMPLE_RATE_HZ;
     async fn read_accel(&mut self) -> Result<Vec3, SPI::Error> {
         let accel = self.inner_imu.read_accel().await?;
         Ok(Vec3 {

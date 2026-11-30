@@ -17,6 +17,7 @@ use heapless::spsc::{Consumer, Producer, Queue};
 
 pub static PING_SIGNAL: Signal<CriticalSectionRawMutex, (usize, [u8; 8])> = Signal::new();
 
+pub static IMU_ALIVE: AtomicBool = AtomicBool::new(false);
 // queue for imu data
 pub const IMU_QUEUE_CAPACITY: usize = 16;
 pub type ImuQueue = Queue<ImuBurst, IMU_QUEUE_CAPACITY>;

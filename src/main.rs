@@ -29,7 +29,7 @@ use crate::{
     sync::{AtomicF32, AtomicRates, ImuQueue},
     tasks::{
         attitude::attitude_task, esc_telemetry::esc_task, rate::rate_task, rx::receiver_task,
-        tx::tx_telemetry_task, usb::usb_task,
+        safety_task::safety, tx::tx_telemetry_task, usb::usb_task,
     },
 };
 
@@ -70,6 +70,8 @@ async fn main(spawner: Spawner) {
     spawner.spawn(attitude_task(consumer, &PILOT_INPUT, &RATE_SETPOINTS).unwrap());
 
     spawner.spawn(usb_task(platform.usb_dev).unwrap());
+
+    spawner.spawn(safety().unwrap());
 
     SYSTEM.set_state(State::Disarmed);
 }

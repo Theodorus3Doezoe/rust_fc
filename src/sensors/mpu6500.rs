@@ -1,6 +1,9 @@
 use super::{Imu, ImuBurst, Rates, Vec3};
+use crate::boards::SetSpiFrequency;
+use crate::config::imu::INIT_FREQ_HZ;
 use embedded_hal_async::spi::{Operation, SpiDevice};
 
+const SPI_FREQ_HZ: u32 = 20_000_000;
 // Data read start registers & scale factors
 const ACCEL_START: u8 = 0x3B | 0x80;
 const GYRO_START: u8 = 0x43 | 0x80;
@@ -31,14 +34,27 @@ pub struct Mpu6500<SPI> {
     spi: SPI,
 }
 
-impl<SPI: SpiDevice> Mpu6500<SPI> {
-    pub async fn init_registers(spi: &mut SPI) -> Result<(), SPI::Error> {
+impl<SPI> Mpu6500<SPI>
+where
+    SPI: SpiDevice + SetSpiFrequency,
+{
+    pub async fn new(spi: SPI) -> Result<Self, SPI::Error> {
+        let mut this = Self { spi };
+        this.spi.set_frequency(INIT_FREQ_HZ);
+
+        this.init_registers().await?;
+        this.spi.set_frequency(SPI_FREQ_HZ);
+        Ok(this)
+    }
+
+    async fn init_registers(&mut self) -> Result<(), SPI::Error> {
         let mut rx_buf = [0u8; 1];
-        spi.transaction(&mut [
-            Operation::Write(&[0x75 | 0x80]),
-            Operation::Read(&mut rx_buf),
-        ])
-        .await?;
+        self.spi
+            .transaction(&mut [
+                Operation::Write(&[0x75 | 0x80]),
+                Operation::Read(&mut rx_buf),
+            ])
+            .await?;
         let who_am_i = rx_buf[0];
 
         assert_eq!(
@@ -47,25 +63,25 @@ impl<SPI: SpiDevice> Mpu6500<SPI> {
             who_am_i
         );
 
-        spi.write(&[PWR_MGMT_1, PWR_WAKE_AUTO_CLK]).await?;
+        self.spi.write(&[PWR_MGMT_1, PWR_WAKE_AUTO_CLK]).await?;
         embassy_time::Timer::after_millis(100).await;
-        spi.write(&[USER_CTRL, I2C_DISABLE]).await?;
+        self.spi.write(&[USER_CTRL, I2C_DISABLE]).await?;
 
-        spi.write(&[SMPLRT_DIV, 0x00]).await?;
-        spi.write(&[CONFIG, 0x00]).await?;
-        spi.write(&[GYRO_CONFIG, GYRO_FS_500 | GYRO_BYPASS]).await?;
-        spi.write(&[ACCEL_CONFIG, ACCEL_FS_4G]).await?;
-        spi.write(&[ACCEL_CONFIG_2, ACCEL_BYPASS]).await?;
+        self.spi.write(&[SMPLRT_DIV, 0x00]).await?;
+        self.spi.write(&[CONFIG, 0x00]).await?;
+        self.spi
+            .write(&[GYRO_CONFIG, GYRO_FS_500 | GYRO_BYPASS])
+            .await?;
+        self.spi.write(&[ACCEL_CONFIG, ACCEL_FS_4G]).await?;
+        self.spi.write(&[ACCEL_CONFIG_2, ACCEL_BYPASS]).await?;
 
         defmt::info!("MPU6500 initalized");
         Ok(())
     }
-    pub async fn new(spi: SPI) -> Result<Self, SPI::Error> {
-        Ok(Self { spi })
-    }
 }
 
 impl<SPI: SpiDevice> Imu<SPI> for Mpu6500<SPI> {
+    const SAMPLE_RATE_HZ: u16 = 8_000;
     async fn read_accel(&mut self) -> Result<Vec3, SPI::Error> {
         let mut buf = [0u8; 7];
         buf[0] = ACCEL_START;

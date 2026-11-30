@@ -1,6 +1,7 @@
 use crate::actuators::provider::ActuatorProvider;
 use embassy_executor::SendSpawner;
 use embassy_usb_driver::Driver;
+use embedded_hal::digital::InputPin;
 use embedded_hal_async::spi::SpiDevice;
 
 pub mod rp2350;
@@ -15,14 +16,19 @@ pub trait UartWrite {
     async fn write_all(&mut self, buf: &[u8]) -> Result<(), Self::Error>;
 }
 
+pub trait SetSpiFrequency {
+    fn set_frequency(&mut self, freq_hz: u32);
+}
+
 pub trait Board: ActuatorProvider {
-    type ImuSpi: SpiDevice;
+    type ImuSpi: SpiDevice + SetSpiFrequency;
+    type ImuInt: InputPin;
     type UsbDriver: Driver<'static>;
     type CrsfTx: UartWrite;
     type CrsfRx: UartRead;
 
     fn init() -> Self;
-    fn take_imu_spi(&mut self) -> Self::ImuSpi;
+    fn take_imu(&mut self) -> (Self::ImuSpi, Self::ImuInt);
     fn take_usb_driver(&mut self) -> Self::UsbDriver;
     fn take_crsf_uart(&mut self) -> (Self::CrsfTx, Self::CrsfRx);
     fn start_rate_executor() -> SendSpawner;
