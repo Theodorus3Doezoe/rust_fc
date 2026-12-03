@@ -2,6 +2,7 @@ use core::sync::atomic::Ordering;
 
 use embassy_time::{Duration, Instant, Ticker};
 
+use crate::filters::dynamic_notch::{DynamicNotch, DynamicNotchConfig};
 use crate::filters::rpm_filter::{self, RpmFilter};
 use crate::sync::{AtomicPid, TUNE_DIRTY};
 use crate::{
@@ -34,6 +35,7 @@ pub async fn rate_task(
     const MOTORS: usize = <frame::Concrete as Frame>::MOTOR_COUNT;
     const SLOTS: usize = MOTORS * rpm_filter::HARMONICS;
     let mut rpm_filter = RpmFilter::<SLOTS>::new(RATE_FREQ_HZ as f32);
+    let mut dyn_notch = DynamicNotch::new(RATE_FREQ_HZ as f32, DynamicNotchConfig::default());
 
     let mut counter = 0.0;
     let mut total_duration_nanos: u64 = 0;
@@ -61,7 +63,6 @@ pub async fn rate_task(
 
         let _ = producer.enqueue(burst);
 
-        let filtered_gyro = gyro_filter.apply(burst.gyro);
         let esc_telemetry = frame.read_telemetry();
         let hz: [Option<f32>; MOTORS] = core::array::from_fn(|i| {
             esc_telemetry[i].map(|t| t.erpm as f32 / 60.0 / MOTOR_POLE_PAIRS)
@@ -69,10 +70,14 @@ pub async fn rate_task(
 
         rpm_filter.update(&hz);
 
-        let filtered_gyro = rpm_filter.apply(filtered_gyro);
+        // RPM first (motor noise), then the dynamic notch (frame resonance),
+        // and the low-pass last. Analysing before the 80 Hz low-pass lets the
+        // notch see resonances it would otherwise be blind to.
+        let filtered_gyro = rpm_filter.apply(burst.gyro);
+        let filtered_gyro = dyn_notch.process(filtered_gyro);
+        let filtered_gyro = gyro_filter.apply(filtered_gyro);
 
         let mut telemetry: Option<(Rates, Rates, FrameOutput)> = None;
-        let current_state = SYSTEM.get_state();
 
         if TUNE_DIRTY.load(Ordering::Relaxed) {
             TUNE_DIRTY.swap(false, Ordering::Acquire);
@@ -85,6 +90,7 @@ pub async fn rate_task(
             defmt::info!("[RATE]: Pid vals updated to: {}", gains);
         }
 
+        let current_state = SYSTEM.get_state();
         match current_state {
             State::Armed => {
                 let sp = rate_setpoints.get();

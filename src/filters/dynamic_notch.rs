@@ -1,0 +1,311 @@
+//! Dynamic notch filter: finds narrow-band resonances in the gyro spectrum and
+//! puts notch filters on them.
+//!
+//! This is the same job as Betaflight's "multi dynamic notch": RPM filtering
+//! removes motor noise, the low-pass removes the noise floor, and whatever
+//! fixed peaks remain (frame, antenna, camera mount, bent prop) are tracked
+//! here and notched out.
+//!
+//! The spectrum comes from [`crate::filters::sdft`]:
+//!
+//! - the gyro is averaged down to ~1.3 kHz (anti-alias + cheap analysis),
+//! - one SDFT per axis runs over a 72-sample window (~18.5 Hz bins),
+//! - a few windows are averaged, the strongest local maxima in
+//!   `[min_hz, max_hz]` are picked per axis,
+//! - up to `count` biquad notches per axis run at the full gyro rate.
+//!
+//! Each gyro sample only costs one SDFT update (O(bins)), so the work is
+//! spread over the loop instead of blocking it with a big FFT once in a while.
+//!
+//! Feed it the signal you want it to *look at*. In a Betaflight-style chain
+//! that is the gyro after the RPM filter; a very low low-pass in front of it
+//! will hide the resonances it is supposed to find.
+
+use biquad::{Coefficients, ToHertz, Type};
+use libm::{ceilf, floorf};
+
+use super::notch::Notch;
+use super::sdft::{BINS as SDFT_BINS, SdftBank, WINDOW as SDFT_WINDOW};
+use crate::types::Rates;
+
+/// Target analysis rate. 8 kHz / 6 = 1333 Hz, so a bin is ~18.5 Hz.
+const TARGET_ANALYSIS_HZ: f32 = 1333.0;
+
+/// Maximum number of tracked peaks (and notches) per axis.
+pub const DYN_NOTCH_COUNT_MAX: usize = 4;
+
+#[derive(Clone, Copy, Debug)]
+pub struct DynamicNotchConfig {
+    /// Number of notches per axis. 1-2 is enough when RPM filtering is active.
+    pub count: usize,
+    /// Notch quality factor (higher = narrower, less delay).
+    pub q: f32,
+    /// Lowest frequency the notches may track.
+    pub min_hz: f32,
+    /// Highest frequency the notches may track.
+    pub max_hz: f32,
+    /// A bin must exceed the band mean by this factor to count as a peak.
+    pub peak_ratio: f32,
+    /// Minimum spacing between two tracked peaks.
+    pub min_separation_hz: f32,
+    /// PT1 smoothing of the power spectrum (0..1). Averaging a few windows
+    /// kills the variance of a single short DFT, which stops noise spikes
+    /// from being mistaken for resonances.
+    pub power_smoothing: f32,
+    /// PT1 smoothing of the tracked centre frequency (0..1, higher = faster).
+    pub track_smoothing: f32,
+    /// Recompute a notch only when the centre moved more than this percentage.
+    pub update_percent: f32,
+}
+
+impl Default for DynamicNotchConfig {
+    fn default() -> Self {
+        Self {
+            count: 2,
+            q: 3.0,
+            min_hz: 100.0,
+            max_hz: 600.0,
+            peak_ratio: 4.5,
+            min_separation_hz: 40.0,
+            power_smoothing: 0.3,
+            track_smoothing: 0.5,
+            update_percent: 1.0,
+        }
+    }
+}
+
+pub struct DynamicNotch {
+    cfg: DynamicNotchConfig,
+    /// Rate the notches run at (the gyro/PID rate).
+    fs: f32,
+    /// Rate of the decimated analysis stream.
+    fs_analysis: f32,
+    /// Number of gyro samples averaged into one analysis sample.
+    decim: usize,
+    decim_count: usize,
+    decim_acc: [f32; 3],
+    sdft: SdftBank<3>,
+    /// Instantaneous bin powers and the window-averaged spectrum.
+    power: [f32; SDFT_BINS],
+    avg_power: [[f32; SDFT_BINS]; 3],
+    avg_valid: bool,
+    notches: [[Notch; DYN_NOTCH_COUNT_MAX]; 3],
+    center_hz: [[f32; DYN_NOTCH_COUNT_MAX]; 3],
+}
+
+impl DynamicNotch {
+    pub fn new(fs: f32, cfg: DynamicNotchConfig) -> Self {
+        let cfg = DynamicNotchConfig {
+            count: cfg.count.clamp(1, DYN_NOTCH_COUNT_MAX),
+            ..cfg
+        };
+
+        let decim = {
+            let d = (fs / TARGET_ANALYSIS_HZ + 0.5) as usize;
+            if d < 1 { 1 } else { d }
+        };
+        let fs_analysis = fs / decim as f32;
+
+        let park = cfg.max_hz.clamp(1.0, fs * 0.49);
+        let coeffs =
+            Coefficients::<f32>::from_params(Type::Notch, fs.hz(), park.hz(), cfg.q).unwrap();
+
+        Self {
+            cfg,
+            fs,
+            fs_analysis,
+            decim,
+            decim_count: 0,
+            decim_acc: [0.0; 3],
+            sdft: SdftBank::new(),
+            power: [0.0; SDFT_BINS],
+            avg_power: [[0.0; SDFT_BINS]; 3],
+            avg_valid: false,
+            notches: core::array::from_fn(|_| {
+                core::array::from_fn(|_| Notch::from_coeffs(coeffs))
+            }),
+            center_hz: [[park; DYN_NOTCH_COUNT_MAX]; 3],
+        }
+    }
+
+    /// Analyse one gyro sample and return it with the dynamic notches applied.
+    ///
+    /// The analysis runs on the input, before the notches, so it keeps seeing
+    /// the resonances it is trying to remove.
+    pub fn process(&mut self, gyro: Rates) -> Rates {
+        self.accumulate([gyro.roll, gyro.pitch, gyro.yaw]);
+
+        let mut out = gyro;
+        for slot in 0..self.cfg.count {
+            out.roll = self.notches[0][slot].apply(out.roll);
+            out.pitch = self.notches[1][slot].apply(out.pitch);
+            out.yaw = self.notches[2][slot].apply(out.yaw);
+        }
+        out
+    }
+
+    /// Currently tracked centre frequencies `[roll, pitch, yaw][slot]`.
+    /// Handy for logging while tuning.
+    #[allow(dead_code)]
+    pub fn center_frequencies(&self) -> [[f32; DYN_NOTCH_COUNT_MAX]; 3] {
+        self.center_hz
+    }
+
+    /// Average `decim` gyro samples into one analysis sample, push it through
+    /// the SDFT, and every full window look for peaks.
+    fn accumulate(&mut self, v: [f32; 3]) {
+        for (acc, x) in self.decim_acc.iter_mut().zip(v) {
+            *acc += x;
+        }
+        self.decim_count += 1;
+        if self.decim_count < self.decim {
+            return;
+        }
+        self.decim_count = 0;
+
+        let inv = 1.0 / self.decim as f32;
+        let sample = [
+            self.decim_acc[0] * inv,
+            self.decim_acc[1] * inv,
+            self.decim_acc[2] * inv,
+        ];
+        self.decim_acc = [0.0; 3];
+
+        if self.sdft.push(sample) {
+            self.analyse();
+        }
+    }
+
+    fn analyse(&mut self) {
+        let cfg = self.cfg;
+        let bin_hz = self.fs_analysis / SDFT_WINDOW as f32;
+
+        // Bins we may track. Keep one bin away from DC and Nyquist so the
+        // local-max test always has neighbours.
+        let mut k_min = ceilf(cfg.min_hz / bin_hz) as usize;
+        if k_min < 1 {
+            k_min = 1;
+        }
+        let mut k_max = floorf(cfg.max_hz / bin_hz) as usize;
+        let k_max_limit = SDFT_BINS - 2;
+        if k_max > k_max_limit {
+            k_max = k_max_limit;
+        }
+        if k_max < k_min {
+            return;
+        }
+
+        let sep = {
+            let s = (cfg.min_separation_hz / bin_hz + 0.5) as usize;
+            if s < 1 { 1 } else { s }
+        };
+
+        for axis in 0..3 {
+            self.power = self.sdft.channel(axis).powers();
+
+            // Average a few spectra so a single noisy window cannot fake a
+            // peak. The first window primes the average.
+            if self.avg_valid {
+                let a = cfg.power_smoothing;
+                for k in 0..SDFT_BINS {
+                    self.avg_power[axis][k] += a * (self.power[k] - self.avg_power[axis][k]);
+                }
+            } else {
+                self.avg_power[axis] = self.power;
+            }
+
+            let spec = self.avg_power[axis];
+
+            let mut mean = 0.0;
+            for k in k_min..=k_max {
+                mean += spec[k];
+            }
+            mean /= (k_max - k_min + 1) as f32;
+            let threshold = mean * cfg.peak_ratio;
+
+            // Pick the strongest local maxima that are far enough apart.
+            let mut chosen_k = [0usize; DYN_NOTCH_COUNT_MAX];
+            let mut chosen_n = 0usize;
+
+            while chosen_n < cfg.count {
+                let mut best_k = 0usize;
+                let mut best_p = threshold;
+                let mut found = false;
+
+                for k in k_min..=k_max {
+                    let p = spec[k];
+                    if p <= best_p {
+                        continue;
+                    }
+                    if !(p > spec[k - 1] && p >= spec[k + 1]) {
+                        continue;
+                    }
+
+                    let mut too_close = false;
+                    for j in 0..chosen_n {
+                        let d = if k > chosen_k[j] {
+                            k - chosen_k[j]
+                        } else {
+                            chosen_k[j] - k
+                        };
+                        if d < sep {
+                            too_close = true;
+                            break;
+                        }
+                    }
+                    if too_close {
+                        continue;
+                    }
+
+                    best_p = p;
+                    best_k = k;
+                    found = true;
+                }
+
+                if !found {
+                    break;
+                }
+
+                chosen_k[chosen_n] = best_k;
+                chosen_n += 1;
+            }
+
+            // Slots without a peak are parked at max_hz so they add as little
+            // delay as possible (same trick Betaflight uses).
+            for slot in 0..cfg.count {
+                let target = if slot < chosen_n {
+                    chosen_k[slot] as f32 * bin_hz
+                } else {
+                    cfg.max_hz
+                };
+                self.track(axis, slot, target);
+            }
+        }
+
+        self.avg_valid = true;
+    }
+
+    /// Move one notch towards `target_hz`, smoothed and rate-limited, and
+    /// update its biquad coefficients when it moved enough.
+    fn track(&mut self, axis: usize, slot: usize, target_hz: f32) {
+        let cfg = self.cfg;
+        let max = cfg.max_hz.min(self.fs * 0.49);
+        let min = cfg.min_hz.min(max);
+
+        let target = target_hz.clamp(min, max);
+        let old = self.center_hz[axis][slot];
+        let f = (old + cfg.track_smoothing * (target - old)).clamp(min, max);
+
+        let delta = if f > old { f - old } else { old - f };
+        if delta / old.max(1.0) * 100.0 <= cfg.update_percent {
+            return;
+        }
+
+        if let Ok(coeffs) =
+            Coefficients::<f32>::from_params(Type::Notch, self.fs.hz(), f.hz(), cfg.q)
+        {
+            self.notches[axis][slot].set_coeffs(coeffs);
+            self.center_hz[axis][slot] = f;
+        }
+    }
+}

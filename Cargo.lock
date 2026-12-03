@@ -645,6 +645,7 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "fixed",
  "heapless 0.9.3",
+ "libm",
  "log",
  "nalgebra",
  "panic-probe",
