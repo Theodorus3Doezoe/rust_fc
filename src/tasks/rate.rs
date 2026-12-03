@@ -1,13 +1,13 @@
 use core::sync::atomic::Ordering;
 
-use embassy_time::{Duration, Instant, Ticker};
+use embassy_time::Instant;
 
 use crate::filters::dynamic_notch::{DynamicNotch, DynamicNotchConfig};
 use crate::filters::rpm_filter::{self, RpmFilter};
-use crate::sync::{AtomicPid, IMU_ALIVE, TUNE_DIRTY};
+use crate::sync::{AtomicPid, IMU_ALIVE, Sender, TUNE_DIRTY};
 use crate::{
     config::{Frame, GYRO_FILTER_CUTOFF_HZ, Imu, MOTOR_POLE_PAIRS, RATE_FREQ_HZ, frame, imu},
-    controllers::{pid_controller::PidConfig, rate_pid::RatePID},
+    controllers::rate_pid::RatePID,
     filters::gyro::GyroFilter,
     frames::FrameOutput,
     state::{FailsafeAction, SYSTEM, State, SystemErrorFlags},
@@ -23,6 +23,7 @@ pub async fn rate_task(
     mut producer: ImuProducer,
     rate_setpoints: &'static AtomicRates,
     throttle: &'static AtomicF32,
+    mut telem_tx: Sender<'static, (usize, u64)>,
 ) {
     let mut gyro_filter = GyroFilter::new(RATE_FREQ_HZ as f32, GYRO_FILTER_CUTOFF_HZ);
     const RATE_DT: f32 = 1.0 / RATE_FREQ_HZ as f32;
@@ -63,7 +64,10 @@ pub async fn rate_task(
 
         let esc_telemetry = frame.read_telemetry();
         let hz: [Option<f32>; MOTORS] = core::array::from_fn(|i| {
-            esc_telemetry[i].map(|t| t.erpm as f32 / 60.0 / MOTOR_POLE_PAIRS)
+            esc_telemetry
+                .get(i)
+                .and_then(|opt| *opt)
+                .map(|t| t.erpm as f32 / 60.0 / MOTOR_POLE_PAIRS)
         });
 
         rpm_filter.update(&hz);
@@ -102,6 +106,13 @@ pub async fn rate_task(
                     frame.apply(throttle_now, pid)
                 };
                 telemetry = Some((sp, pid, out));
+
+                let raw_telemetry = frame.poll_telemetry();
+                for (index, raw_opt) in raw_telemetry.iter().enumerate() {
+                    if let Some(raw) = raw_opt {
+                        let _ = telem_tx.try_send((index, *raw));
+                    }
+                }
             }
             State::Disarmed | State::Init => {
                 rate_pids.reset();
