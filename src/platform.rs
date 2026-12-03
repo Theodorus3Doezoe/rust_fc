@@ -23,15 +23,9 @@ impl Platform {
     pub async fn init() -> Self {
         let mut board = ActiveBoard::init();
 
-        let mut imu_spi_device = board.take_imu_spi();
+        let (imu_spi, imu_int) = board.take_imu();
 
-        imu::Raw::init_registers(&mut imu_spi_device)
-            .await
-            .expect("Error: IMU failed to initialize registers");
-
-        imu_spi_device.bus_mut().set_frequency(imu::RUN_FREQ_HZ);
-
-        let raw_imu = imu::Raw::new(imu_spi_device)
+        let raw_imu = imu::Raw::new(imu_spi, imu_int)
             .await
             .expect("Error: IMU failed to initialize");
 

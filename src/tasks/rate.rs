@@ -4,7 +4,7 @@ use embassy_time::{Duration, Instant, Ticker};
 
 use crate::filters::dynamic_notch::{DynamicNotch, DynamicNotchConfig};
 use crate::filters::rpm_filter::{self, RpmFilter};
-use crate::sync::{AtomicPid, TUNE_DIRTY};
+use crate::sync::{AtomicPid, IMU_ALIVE, TUNE_DIRTY};
 use crate::{
     config::{Frame, GYRO_FILTER_CUTOFF_HZ, Imu, MOTOR_POLE_PAIRS, RATE_FREQ_HZ, frame, imu},
     controllers::{pid_controller::PidConfig, rate_pid::RatePID},
@@ -24,7 +24,6 @@ pub async fn rate_task(
     rate_setpoints: &'static AtomicRates,
     throttle: &'static AtomicF32,
 ) {
-    let mut ticker = Ticker::every(Duration::from_hz(RATE_FREQ_HZ as u64));
     let mut gyro_filter = GyroFilter::new(RATE_FREQ_HZ as f32, GYRO_FILTER_CUTOFF_HZ);
     const RATE_DT: f32 = 1.0 / RATE_FREQ_HZ as f32;
 
@@ -44,12 +43,9 @@ pub async fn rate_task(
     let print_after_ticks = RATE_FREQ_HZ as f32 / times_a_sec;
 
     loop {
-        ticker.next().await;
-
-        let start = Instant::now();
-
         let burst = match imu.read_burst().await {
             Ok(b) => {
+                IMU_ALIVE.store(true, Ordering::Relaxed);
                 SYSTEM.clear_system_error(SystemErrorFlags::IMU_FAILURE);
                 b
             }
@@ -60,6 +56,8 @@ pub async fn rate_task(
                 return;
             }
         };
+
+        let start = Instant::now();
 
         let _ = producer.enqueue(burst);
 

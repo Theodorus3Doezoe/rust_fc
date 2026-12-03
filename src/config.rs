@@ -1,10 +1,11 @@
 // pub use crate::boards::{Board, rp2350dev::Rp2350Dev};
 pub use crate::boards::*;
 pub use crate::frames::{Frame, tri_copter::TriCopterFrame, v_copter::VCopterFrame};
+use crate::sensors::lsm6dsox::Lsm6dsox;
 pub use crate::sensors::{Imu, mpu6500::Mpu6500};
 
 pub type ActiveBoard = rp2350::Rp2350Dev;
-pub type SelectedImuDriver<SPI> = Mpu6500<SPI>;
+pub type SelectedImuDriver<SPI, INT> = Lsm6dsox<SPI, INT>;
 pub type ActiveFrame<P, M> = TriCopterFrame<P, M>;
 
 // pub type ActiveTelemetry = usb::UsbTx;
@@ -20,12 +21,12 @@ pub mod imu {
     use super::*;
     use crate::sensors::calibrated_imu::CalibratedImu;
 
-    pub const INIT_FREQ_HZ: u32 = 1_000_000;
-    pub const RUN_FREQ_HZ: u32 = 20_000_000;
-
     pub type Spi = <ActiveBoard as Board>::ImuSpi;
-    pub type Raw = SelectedImuDriver<Spi>;
+    pub type Int = <ActiveBoard as Board>::ImuInt;
+    pub type Raw = SelectedImuDriver<Spi, Int>;
     pub type Calibrated = CalibratedImu<Raw>;
+
+    pub const INIT_FREQ_HZ: u32 = 1_000_000;
 }
 
 pub mod frame {
@@ -65,7 +66,7 @@ pub mod esc {
 //     pub type Concrete = crate::usb::UsbTxDriver;
 // }
 
-pub const RATE_FREQ_HZ: u16 = 8_000;
+pub const RATE_FREQ_HZ: u16 = <imu::Raw as Imu<imu::Spi>>::SAMPLE_RATE_HZ;
 pub const GYRO_FILTER_CUTOFF_HZ: f32 = 80.0;
 
 pub const ATTITUDE_FREQ_HZ: u16 = 1_000;

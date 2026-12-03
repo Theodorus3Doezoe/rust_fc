@@ -6,9 +6,10 @@ pub mod servo_pwm;
 pub mod uart;
 pub mod usb;
 
-use super::{ActuatorProvider, Board};
+use super::{ActuatorProvider, Board, SetSpiFrequency};
 use embassy_rp::dma::InterruptHandler as DmaInterruptHandler;
 use embassy_rp::gpio::Output;
+use embassy_rp::gpio::{Input, Pull};
 use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, DMA_CH2, DMA_CH3, SPI0, UART0};
 use embassy_rp::peripherals::{PIO0, USB};
 use embassy_rp::pio::{Common, InterruptHandler as PioHandler, LoadedProgram, Pio};
@@ -43,6 +44,7 @@ pub type StaticPeri<T> = Peri<'static, T>;
 
 pub struct Rp2350Dev {
     imu_spi: Option<imu_spi::ImuConcrete>,
+    imu_int: Option<Input<'static>>,
     usb_driver: Option<RpUsbDriver<'static, USB>>,
     pub available_slices: Deque<pins::ServoSlice, 2>,
     pub pending_servo: Option<PwmPinConcrete>,
@@ -55,6 +57,7 @@ pub struct Rp2350Dev {
 
 impl Board for Rp2350Dev {
     type ImuSpi = ImuConcrete;
+    type ImuInt = Input<'static>;
     type UsbDriver = RpUsbDriver<'static, USB>;
     type CrsfTx = UartTx<'static, UartAsync>;
     type CrsfRx = UartRx<'static, UartAsync>;
@@ -65,6 +68,8 @@ impl Board for Rp2350Dev {
         let imu_spi_device = imu_spi::create_imu_spi(
             p.SPI0, p.PIN_18, p.PIN_19, p.PIN_16, p.DMA_CH0, p.DMA_CH1, p.PIN_20, Irqs,
         );
+
+        let imu_int = Input::new(p.PIN_21, Pull::Down);
 
         let mut available_slices = Deque::new();
 
@@ -122,6 +127,7 @@ impl Board for Rp2350Dev {
 
         Self {
             imu_spi: Some(imu_spi_device),
+            imu_int: Some(imu_int), // could be combined in a struct
             available_slices,
             pending_servo: None,
             usb_driver: Some(usb_driver),
@@ -133,8 +139,10 @@ impl Board for Rp2350Dev {
         }
     }
 
-    fn take_imu_spi(&mut self) -> Self::ImuSpi {
-        self.imu_spi.take().unwrap()
+    fn take_imu(&mut self) -> (Self::ImuSpi, Self::ImuInt) {
+        let imu = self.imu_spi.take().expect("IMU SPI Device already taken");
+        let int = self.imu_int.take().expect("IMU INT pin already taken");
+        (imu, int)
     }
 
     fn take_usb_driver(&mut self) -> Self::UsbDriver {
@@ -160,5 +168,11 @@ impl ActuatorProvider for Rp2350Dev {
 
     fn take_esc_driver(&mut self) -> Option<Self::Esc> {
         take_esc_driver(self)
+    }
+}
+
+impl SetSpiFrequency for ImuConcrete {
+    fn set_frequency(&mut self, freq_hz: u32) {
+        self.bus_mut().set_frequency(freq_hz);
     }
 }
