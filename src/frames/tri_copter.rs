@@ -49,17 +49,25 @@ impl Frame for TriCopterFrame<ServoPin, ConcreteMotor> {
         let mixer_out = self.mixer.mix(throttle, pid);
         let servo = self.servo.set_duty(mixer_out.servo_tail);
 
-        self.motor_left.apply(mixer_out.motor_front_left);
-        self.motor_right.apply(mixer_out.motor_front_right);
-        self.motor_back.apply(mixer_out.motor_tail);
-
-        FrameOutput {
-            motors: [
+        // Bij idle-throttle alleen de motoren stoppen; de staartservo moet
+        // blijven reageren op yaw.
+        let motors_enabled = throttle > 0.05;
+        let (ml, mr, mt) = if motors_enabled {
+            (
                 mixer_out.motor_front_left,
                 mixer_out.motor_front_right,
                 mixer_out.motor_tail,
-                0.0,
-            ],
+            )
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+
+        self.motor_left.apply(ml);
+        self.motor_right.apply(mr);
+        self.motor_back.apply(mt);
+
+        FrameOutput {
+            motors: [ml, mr, mt, 0.0],
             motor_count: 3,
             servo_us: [servo, 0, 0, 0],
             servo_count: 1,

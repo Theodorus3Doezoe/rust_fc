@@ -18,6 +18,16 @@ use heapless::spsc::{Consumer, Producer, Queue};
 pub static PING_SIGNAL: Signal<CriticalSectionRawMutex, (usize, [u8; 8])> = Signal::new();
 
 pub static IMU_ALIVE: AtomicBool = AtomicBool::new(false);
+/// Aantal keren dat de rate-task een IMU-burst heeft afgerond (diagnose).
+pub static IMU_TICKS: AtomicU32 = AtomicU32::new(0);
+/// Hoe vaak de 500 µs INT-watchdog afliep.
+pub static INT_TIMEOUTS: AtomicU32 = AtomicU32::new(0);
+/// Maximale totale looptijd (incl. wachten op de INT) in µs, per meetinterval.
+pub static MAX_LOOP_US: AtomicU32 = AtomicU32::new(0);
+/// Maximale compute-tijd (na de IMU-read) in µs, per meetinterval.
+pub static MAX_COMPUTE_US: AtomicU32 = AtomicU32::new(0);
+/// Maximale tijd van `dyn_notch.process` in µs, per meetinterval.
+pub static MAX_DYN_US: AtomicU32 = AtomicU32::new(0);
 // queue for imu data
 pub const IMU_QUEUE_CAPACITY: usize = 16;
 pub type ImuQueue = Queue<ImuBurst, IMU_QUEUE_CAPACITY>;

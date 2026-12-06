@@ -4,7 +4,9 @@ use embassy_time::Instant;
 
 use crate::filters::dynamic_notch::{DynamicNotch, DynamicNotchConfig};
 use crate::filters::rpm_filter::{self, RpmFilter};
-use crate::sync::{AtomicPid, IMU_ALIVE, Sender, TUNE_DIRTY};
+use crate::sync::{
+    AtomicPid, IMU_ALIVE, IMU_TICKS, MAX_COMPUTE_US, MAX_DYN_US, MAX_LOOP_US, Sender, TUNE_DIRTY,
+};
 use crate::{
     config::{Frame, GYRO_FILTER_CUTOFF_HZ, Imu, MOTOR_POLE_PAIRS, RATE_FREQ_HZ, frame, imu},
     controllers::rate_pid::RatePID,
@@ -40,13 +42,16 @@ pub async fn rate_task(
     let mut counter = 0.0;
     let mut total_duration_nanos: u64 = 0;
 
-    let times_a_sec = 0.5;
+    let times_a_sec = 1.0;
     let print_after_ticks = RATE_FREQ_HZ as f32 / times_a_sec;
 
     loop {
+        let loop_start = Instant::now();
+
         let burst = match imu.read_burst().await {
             Ok(b) => {
                 IMU_ALIVE.store(true, Ordering::Relaxed);
+                IMU_TICKS.fetch_add(1, Ordering::Relaxed);
                 SYSTEM.clear_system_error(SystemErrorFlags::IMU_FAILURE);
                 b
             }
@@ -76,7 +81,9 @@ pub async fn rate_task(
         // and the low-pass last. Analysing before the 80 Hz low-pass lets the
         // notch see resonances it would otherwise be blind to.
         let filtered_gyro = rpm_filter.apply(burst.gyro);
+        let dyn_start = Instant::now();
         let filtered_gyro = dyn_notch.process(filtered_gyro);
+        MAX_DYN_US.fetch_max(dyn_start.elapsed().as_micros() as u32, Ordering::Relaxed);
         let filtered_gyro = gyro_filter.apply(filtered_gyro);
 
         let mut telemetry: Option<(Rates, Rates, FrameOutput)> = None;
@@ -100,11 +107,9 @@ pub async fn rate_task(
                 let pid = rate_pids.update(sp, filtered_gyro, RATE_DT);
 
                 let throttle_now = throttle.get();
-                let out = if throttle_now <= 0.05 {
-                    frame.stop_all()
-                } else {
-                    frame.apply(throttle_now, pid)
-                };
+                // De frame-mixer stopt bij idle alleen de motoren; servo's
+                // blijven actief, zodat yaw op de grond ook werkt.
+                let out = frame.apply(throttle_now, pid);
                 telemetry = Some((sp, pid, out));
 
                 let raw_telemetry = frame.poll_telemetry();
@@ -132,7 +137,30 @@ pub async fn rate_task(
             }
         }
 
+        MAX_LOOP_US.fetch_max(loop_start.elapsed().as_micros() as u32, Ordering::Relaxed);
+        MAX_COMPUTE_US.fetch_max(start.elapsed().as_micros() as u32, Ordering::Relaxed);
         total_duration_nanos += start.elapsed().as_nanos();
+
+        // Tijdelijke 1 Hz-debug: laat zien of yaw-setpoint/PID/servo-output
+        // überhaupt ergens anders dan nul uitkomen.
+        counter += 1.0;
+        if counter >= print_after_ticks {
+            counter = 0.0;
+            match telemetry {
+                Some((sp, pid, out)) => {
+                    defmt::info!(
+                        "[RATE] thr={} sp={:?} pid={:?} servo={}us",
+                        throttle.get(),
+                        sp,
+                        pid,
+                        out.servo_us[0]
+                    );
+                }
+                None => {
+                    defmt::info!("[RATE] state={:?}", current_state);
+                }
+            }
+        }
 
         // counter += 1.0;
         // if counter >= print_after_ticks {

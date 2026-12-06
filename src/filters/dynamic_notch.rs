@@ -69,9 +69,17 @@ impl Default for DynamicNotchConfig {
             min_separation_hz: 40.0,
             power_smoothing: 0.3,
             track_smoothing: 0.5,
-            update_percent: 1.0,
+            update_percent: 5.0,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum AnalysisState {
+    Idle,
+    Power,
+    Peaks,
+    Track,
 }
 
 pub struct DynamicNotch {
@@ -88,7 +96,20 @@ pub struct DynamicNotch {
     /// Instantaneous bin powers and the window-averaged spectrum.
     power: [f32; SDFT_BINS],
     avg_power: [[f32; SDFT_BINS]; 3],
-    avg_valid: bool,
+    avg_valid: [bool; 3],
+    /// Welke as de volgende analyse doet (round-robin, één as per venster).
+    analysis_axis: usize,
+    /// Welke notch-slot de volgende analyse bijwerkt (round-robin).
+    track_slot: usize,
+    /// State machine: één analysestap per loop i.p.v. één grote burst.
+    analysis_state: AnalysisState,
+    analysis_pending: bool,
+    chosen_k: [usize; DYN_NOTCH_COUNT_MAX],
+    chosen_n: usize,
+    threshold: f32,
+    k_min: usize,
+    k_max: usize,
+    sep: usize,
     notches: [[Notch; DYN_NOTCH_COUNT_MAX]; 3],
     center_hz: [[f32; DYN_NOTCH_COUNT_MAX]; 3],
 }
@@ -120,7 +141,17 @@ impl DynamicNotch {
             sdft: SdftBank::new(),
             power: [0.0; SDFT_BINS],
             avg_power: [[0.0; SDFT_BINS]; 3],
-            avg_valid: false,
+            avg_valid: [false; 3],
+            analysis_axis: 0,
+            track_slot: 0,
+            analysis_state: AnalysisState::Idle,
+            analysis_pending: false,
+            chosen_k: [0; DYN_NOTCH_COUNT_MAX],
+            chosen_n: 0,
+            threshold: 0.0,
+            k_min: 1,
+            k_max: 1,
+            sep: 1,
             notches: core::array::from_fn(|_| {
                 core::array::from_fn(|_| Notch::from_coeffs(coeffs))
             }),
@@ -134,6 +165,7 @@ impl DynamicNotch {
     /// the resonances it is trying to remove.
     pub fn process(&mut self, gyro: Rates) -> Rates {
         self.accumulate([gyro.roll, gyro.pitch, gyro.yaw]);
+        self.analysis_step();
 
         let mut out = gyro;
         for slot in 0..self.cfg.count {
@@ -172,117 +204,141 @@ impl DynamicNotch {
         self.decim_acc = [0.0; 3];
 
         if self.sdft.push(sample) {
-            self.analyse();
+            self.analysis_pending = true;
         }
     }
 
-    fn analyse(&mut self) {
+    fn analysis_step(&mut self) {
         let cfg = self.cfg;
-        let bin_hz = self.fs_analysis / SDFT_WINDOW as f32;
 
-        // Bins we may track. Keep one bin away from DC and Nyquist so the
-        // local-max test always has neighbours.
-        let mut k_min = ceilf(cfg.min_hz / bin_hz) as usize;
-        if k_min < 1 {
-            k_min = 1;
-        }
-        let mut k_max = floorf(cfg.max_hz / bin_hz) as usize;
-        let k_max_limit = SDFT_BINS - 2;
-        if k_max > k_max_limit {
-            k_max = k_max_limit;
-        }
-        if k_max < k_min {
-            return;
-        }
-
-        let sep = {
-            let s = (cfg.min_separation_hz / bin_hz + 0.5) as usize;
-            if s < 1 { 1 } else { s }
-        };
-
-        for axis in 0..3 {
-            self.power = self.sdft.channel(axis).powers();
-
-            // Average a few spectra so a single noisy window cannot fake a
-            // peak. The first window primes the average.
-            if self.avg_valid {
-                let a = cfg.power_smoothing;
-                for k in 0..SDFT_BINS {
-                    self.avg_power[axis][k] += a * (self.power[k] - self.avg_power[axis][k]);
+        match self.analysis_state {
+            AnalysisState::Idle => {
+                if !self.analysis_pending {
+                    return;
                 }
-            } else {
-                self.avg_power[axis] = self.power;
-            }
+                self.analysis_pending = false;
 
-            let spec = self.avg_power[axis];
-
-            let mut mean = 0.0;
-            for k in k_min..=k_max {
-                mean += spec[k];
-            }
-            mean /= (k_max - k_min + 1) as f32;
-            let threshold = mean * cfg.peak_ratio;
-
-            // Pick the strongest local maxima that are far enough apart.
-            let mut chosen_k = [0usize; DYN_NOTCH_COUNT_MAX];
-            let mut chosen_n = 0usize;
-
-            while chosen_n < cfg.count {
-                let mut best_k = 0usize;
-                let mut best_p = threshold;
-                let mut found = false;
-
-                for k in k_min..=k_max {
-                    let p = spec[k];
-                    if p <= best_p {
-                        continue;
-                    }
-                    if !(p > spec[k - 1] && p >= spec[k + 1]) {
-                        continue;
-                    }
-
-                    let mut too_close = false;
-                    for j in 0..chosen_n {
-                        let d = if k > chosen_k[j] {
-                            k - chosen_k[j]
-                        } else {
-                            chosen_k[j] - k
-                        };
-                        if d < sep {
-                            too_close = true;
-                            break;
-                        }
-                    }
-                    if too_close {
-                        continue;
-                    }
-
-                    best_p = p;
-                    best_k = k;
-                    found = true;
+                let bin_hz = self.fs_analysis / SDFT_WINDOW as f32;
+                let mut k_min = ceilf(cfg.min_hz / bin_hz) as usize;
+                if k_min < 1 {
+                    k_min = 1;
+                }
+                let mut k_max = floorf(cfg.max_hz / bin_hz) as usize;
+                let k_max_limit = SDFT_BINS - 2;
+                if k_max > k_max_limit {
+                    k_max = k_max_limit;
+                }
+                if k_max < k_min {
+                    return;
                 }
 
-                if !found {
-                    break;
-                }
-
-                chosen_k[chosen_n] = best_k;
-                chosen_n += 1;
-            }
-
-            // Slots without a peak are parked at max_hz so they add as little
-            // delay as possible (same trick Betaflight uses).
-            for slot in 0..cfg.count {
-                let target = if slot < chosen_n {
-                    chosen_k[slot] as f32 * bin_hz
-                } else {
-                    cfg.max_hz
+                self.k_min = k_min;
+                self.k_max = k_max;
+                self.sep = {
+                    let s = (cfg.min_separation_hz / bin_hz + 0.5) as usize;
+                    if s < 1 { 1 } else { s }
                 };
-                self.track(axis, slot, target);
+                self.analysis_state = AnalysisState::Power;
+            }
+
+            AnalysisState::Power => {
+                let axis = self.analysis_axis;
+                self.power = self.sdft.channel(axis).powers();
+
+                if self.avg_valid[axis] {
+                    let a = cfg.power_smoothing;
+                    for k in 0..SDFT_BINS {
+                        self.avg_power[axis][k] +=
+                            a * (self.power[k] - self.avg_power[axis][k]);
+                    }
+                } else {
+                    self.avg_power[axis] = self.power;
+                    self.avg_valid[axis] = true;
+                }
+
+                let spec = self.avg_power[axis];
+                let mut mean = 0.0;
+                for k in self.k_min..=self.k_max {
+                    mean += spec[k];
+                }
+                mean /= (self.k_max - self.k_min + 1) as f32;
+                self.threshold = mean * cfg.peak_ratio;
+                self.chosen_n = 0;
+                self.analysis_state = AnalysisState::Peaks;
+            }
+
+            AnalysisState::Peaks => {
+                let axis = self.analysis_axis;
+                let spec = self.avg_power[axis];
+                let mut chosen_n = 0usize;
+
+                while chosen_n < cfg.count {
+                    let mut best_k = 0usize;
+                    let mut best_p = self.threshold;
+                    let mut found = false;
+
+                    for k in self.k_min..=self.k_max {
+                        let p = spec[k];
+                        if p <= best_p {
+                            continue;
+                        }
+                        if !(p > spec[k - 1] && p >= spec[k + 1]) {
+                            continue;
+                        }
+
+                        let mut too_close = false;
+                        for j in 0..chosen_n {
+                            let d = if k > self.chosen_k[j] {
+                                k - self.chosen_k[j]
+                            } else {
+                                self.chosen_k[j] - k
+                            };
+                            if d < self.sep {
+                                too_close = true;
+                                break;
+                            }
+                        }
+                        if too_close {
+                            continue;
+                        }
+
+                        best_p = p;
+                        best_k = k;
+                        found = true;
+                    }
+
+                    if !found {
+                        break;
+                    }
+
+                    self.chosen_k[chosen_n] = best_k;
+                    chosen_n += 1;
+                }
+
+                self.chosen_n = chosen_n;
+                self.track_slot = 0;
+                self.analysis_state = AnalysisState::Track;
+            }
+
+            AnalysisState::Track => {
+                let axis = self.analysis_axis;
+                let bin_hz = self.fs_analysis / SDFT_WINDOW as f32;
+
+                if self.track_slot < cfg.count {
+                    let slot = self.track_slot;
+                    let target = if slot < self.chosen_n {
+                        self.chosen_k[slot] as f32 * bin_hz
+                    } else {
+                        cfg.max_hz
+                    };
+                    self.track(axis, slot, target);
+                    self.track_slot += 1;
+                } else {
+                    self.analysis_axis = (self.analysis_axis + 1) % 3;
+                    self.analysis_state = AnalysisState::Idle;
+                }
             }
         }
-
-        self.avg_valid = true;
     }
 
     /// Move one notch towards `target_hz`, smoothed and rate-limited, and

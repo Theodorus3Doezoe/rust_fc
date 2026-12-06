@@ -77,8 +77,16 @@ impl Frame for VCopterFrame<ServoPin, ConcreteMotor> {
         // let motor_left_throttle = frame::create_dshot_frame(left, true);
         // let motor_right_throttle = frame::create_dshot_frame(right, true);
         //
-        self.motor_left.apply(mixer_out.motor_left);
-        self.motor_right.apply(mixer_out.motor_right);
+        // Bij idle-throttle alleen de motoren stoppen; servo's blijven actief.
+        let motors_enabled = throttle > 0.05;
+        let (ml, mr) = if motors_enabled {
+            (mixer_out.motor_left, mixer_out.motor_right)
+        } else {
+            (0.0, 0.0)
+        };
+
+        self.motor_left.apply(ml);
+        self.motor_right.apply(mr);
 
         let info = ActuatorOutput {
             servo_left_us,
@@ -91,7 +99,7 @@ impl Frame for VCopterFrame<ServoPin, ConcreteMotor> {
 
         //for telemetry
         FrameOutput {
-            motors: [mixer_out.motor_left, mixer_out.motor_right, 0.0, 0.0],
+            motors: [ml, mr, 0.0, 0.0],
             motor_count: 2,
             servo_us: [servo_left_us, servo_right_us, 0, 0],
             servo_count: 2,

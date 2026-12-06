@@ -18,6 +18,7 @@
 //! `sample_rate / WINDOW`.
 
 use core::f32::consts::PI;
+use heapless::Deque;
 use libm::{cosf, sinf};
 
 /// Number of samples in the sliding window.
@@ -33,8 +34,8 @@ const DECAY_N: f32 = 0.999;
 
 /// One real-input sliding DFT.
 pub struct Sdft {
-    ring: [f32; WINDOW],
-    index: usize,
+    /// Last `WINDOW` samples, oldest at the front.
+    history: Deque<f32, WINDOW>,
     re: [f32; BINS],
     im: [f32; BINS],
     cos: [f32; BINS],
@@ -53,8 +54,7 @@ impl Sdft {
         }
 
         Self {
-            ring: [0.0; WINDOW],
-            index: 0,
+            history: Deque::new(),
             re: [0.0; BINS],
             im: [0.0; BINS],
             cos,
@@ -66,9 +66,13 @@ impl Sdft {
     /// Push one sample. Returns `true` when a complete window has just been
     /// processed, i.e. when the caller should analyse `powers()`.
     pub fn push(&mut self, x: f32) -> bool {
-        let idx = self.index;
-        let old = self.ring[idx];
-        self.ring[idx] = x;
+        // x[n-N]: zero while the window is still filling, then the oldest sample.
+        let old = if self.history.is_full() {
+            self.history.pop_front().unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let _ = self.history.push_back(x);
 
         let diff = x - DECAY_N * old;
 
@@ -82,8 +86,6 @@ impl Sdft {
             self.re[k] = a * c + b * s + diff;
             self.im[k] = b * c - a * s;
         }
-
-        self.index = if idx + 1 == WINDOW { 0 } else { idx + 1 };
 
         self.count += 1;
         if self.count == WINDOW {

@@ -16,14 +16,88 @@ use crate::sync::TunAck;
 use crate::types::Rates;
 use crate::{boards::UartRead, sync::PID_VALS};
 use crc::{CRC_8_DVB_S2, Crc};
-use crsf::{Packet, PacketParser, RcChannels as RawChannels};
+use crsf::{Packet, PacketAddress, PacketParser, RcChannels as RawChannels};
 use defmt::println;
 use strum::FromRepr;
 
 pub struct CrsfReceiver<U: UartRead> {
     uart: U,
-    parser: PacketParser<128>,
+    framer: CrsfFramer,
     buf: [u8; 64],
+}
+
+/// Eigen CRSF-framer. De `crsf`-crate parser (2.0.1) popt altijd 64 bytes per
+/// frame, ook bij korte frames; daardoor raakt de stream uit sync. Deze framer
+/// zoekt de address-byte, wacht op de volledige lengte en valideert de CRC,
+/// en geeft daarna precies één frame aan de crate-parser.
+struct CrsfFramer {
+    buf: [u8; 512],
+    len: usize,
+}
+
+impl CrsfFramer {
+    fn new() -> Self {
+        Self {
+            buf: [0; 512],
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        let space = self.buf.len() - self.len;
+        let n = bytes.len().min(space);
+        self.buf[self.len..self.len + n].copy_from_slice(&bytes[..n]);
+        self.len += n;
+    }
+
+    fn next(&mut self, out: &mut [u8; 64]) -> Option<usize> {
+        loop {
+            let start = match self.buf[..self.len]
+                .iter()
+                .position(|&b| PacketAddress::from_u8(b).is_some())
+            {
+                Some(s) => s,
+                None => {
+                    self.len = 0;
+                    return None;
+                }
+            };
+
+            if start > 0 {
+                self.buf.copy_within(start..self.len, 0);
+                self.len -= start;
+            }
+            if self.len < 2 {
+                return None;
+            }
+
+            let len_byte = self.buf[1] as usize;
+            if !(2..=62).contains(&len_byte) {
+                self.buf.copy_within(1..self.len, 0);
+                self.len -= 1;
+                continue;
+            }
+
+            let total = 2 + len_byte;
+            if self.len < total {
+                return None;
+            }
+
+            let crc = self.buf[total - 1];
+            let calculated = Crc::<u8>::new(&CRC_8_DVB_S2).checksum(&self.buf[2..total - 1]);
+            if crc != calculated {
+                // Valse sync; schuif één byte op en zoek opnieuw.
+                self.buf.copy_within(1..self.len, 0);
+                self.len -= 1;
+                continue;
+            }
+
+            out[..total].copy_from_slice(&self.buf[..total]);
+            self.buf.copy_within(total..self.len, 0);
+            self.len -= total;
+            return Some(total);
+        }
+    }
 }
 
 #[derive(Debug, defmt::Format)]
@@ -35,7 +109,7 @@ impl<U: UartRead> CrsfReceiver<U> {
     pub fn new(uart: U) -> Self {
         Self {
             uart,
-            parser: PacketParser::new(),
+            framer: CrsfFramer::new(),
             buf: [0; 64],
         }
     }
@@ -61,12 +135,18 @@ impl<U: UartRead> Receiver for CrsfReceiver<U> {
     async fn receive(&mut self) -> Result<RcChannels, Self::Error> {
         loop {
             match self.uart.read_exact(&mut self.buf).await {
-                Ok(()) => self.parser.push_bytes(&self.buf),
+                Ok(()) => self.framer.push(&self.buf),
                 Err(e) => Err(CrsfError::Uart(e))?,
             }
             let mut latest: Option<RcChannels> = None;
-            //
-            while let Some(res) = self.parser.next_raw_packet() {
+            let mut frame = [0u8; 64];
+
+            while let Some(len) = self.framer.next(&mut frame) {
+                let mut parser = PacketParser::<128>::new();
+                parser.push_bytes(&frame[..len]);
+                let Some(res) = parser.next_raw_packet() else {
+                    continue;
+                };
                 match res {
                     Ok(raw) => {
                         let data_id = raw.data().get(2);

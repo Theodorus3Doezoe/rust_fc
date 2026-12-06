@@ -20,6 +20,7 @@ use embassy_rp::uart::{
     Uart, UartRx, UartTx,
 };
 use embassy_rp::usb::{Driver as RpUsbDriver, InterruptHandler as UsbInterruptHandler};
+use embassy_rp::interrupt::{self, InterruptExt, Priority};
 use embassy_rp::{Peri, bind_interrupts};
 use embedded_hal_bus::spi::{ExclusiveDevice, NoDelay};
 
@@ -64,6 +65,17 @@ impl Board for Rp2350Dev {
 
     fn init() -> Self {
         let p = embassy_rp::init(Default::default());
+
+        // De rate-executor draait op P0. De async drivers (SPI/DMA, GPIO-
+        // interrupts, embassy-time) moeten daaronder zitten, maar boven de
+        // main-thread. Anders kan de P0-executor de interrupts die zijn
+        // await-futures moeten afmaken blokkeren.
+        interrupt::DMA_IRQ_0.set_priority(Priority::P1);
+        interrupt::IO_IRQ_BANK0.set_priority(Priority::P1);
+        interrupt::TIMER0_IRQ_0.set_priority(Priority::P1);
+        interrupt::USBCTRL_IRQ.set_priority(Priority::P2);
+        interrupt::UART0_IRQ.set_priority(Priority::P2);
+        interrupt::PIO0_IRQ_0.set_priority(Priority::P2);
 
         let imu_spi_device = imu_spi::create_imu_spi(
             p.SPI0, p.PIN_18, p.PIN_19, p.PIN_16, p.DMA_CH0, p.DMA_CH1, p.PIN_20, Irqs,

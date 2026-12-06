@@ -1,7 +1,9 @@
+use core::sync::atomic::Ordering;
+
 use embedded_hal::digital::InputPin;
 
 use crate::boards::SetSpiFrequency;
-use embassy_time::Timer;
+use embassy_time::{Duration, Timer, with_timeout};
 use embedded_hal_async::digital::Wait;
 use embedded_hal_async::spi::SpiDevice;
 
@@ -20,7 +22,6 @@ const CTRL4_C: u8 = 0x13;
 const CTRL7_G: u8 = 0x16;
 const CTRL8_XL: u8 = 0x17;
 const OUTX_L_G: u8 = 0x22;
-const OUTX_L_A: u8 = 0x28;
 
 const READ_BIT: u8 = 0x80;
 const EXPECTED_WHO_AM_I: u8 = 0x6C;
@@ -108,7 +109,8 @@ where
             .await
             .map_err(Lsm6dsoxError::Spi)?;
 
-        // 9. INT1 alleen op Gyro Data Ready (bit 1)
+        // 9. INT1 alleen op Gyro Data Ready (bit 1). Pulsed (default), zodat
+        //    elke data-ready een rising edge geeft.
         self.spi
             .write(&[INT1_CTRL, 0x02])
             .await
@@ -132,39 +134,30 @@ where
     INT: InputPin + Wait,
 {
     const SAMPLE_RATE_HZ: u16 = 6_667;
-    async fn read_gyro(&mut self) -> Result<Rates, SPI::Error> {
-        if self.int1.is_low().unwrap_or(true) {
-            let _ = self.int1.wait_for_rising_edge().await;
-        }
-        let mut buf = [0u8; 7];
-        buf[0] = OUTX_L_G | READ_BIT;
-        self.spi.transfer_in_place(&mut buf).await?;
 
-        Ok(Rates {
-            roll: i16::from_le_bytes([buf[1], buf[2]]) as f32 * GYRO_TO_RAD,
-            pitch: i16::from_le_bytes([buf[3], buf[4]]) as f32 * GYRO_TO_RAD,
-            yaw: i16::from_le_bytes([buf[5], buf[6]]) as f32 * GYRO_TO_RAD,
-        })
+    async fn read_gyro(&mut self) -> Result<Rates, SPI::Error> {
+        Ok(self.read_burst().await?.gyro)
     }
 
     async fn read_accel(&mut self) -> Result<Vec3, SPI::Error> {
-        let mut buf = [0u8; 7];
-        buf[0] = OUTX_L_A | READ_BIT;
-        self.spi.transfer_in_place(&mut buf).await?;
-
-        Ok(Vec3 {
-            x: i16::from_le_bytes([buf[1], buf[2]]) as f32 * ACCEL_TO_MS2,
-            y: i16::from_le_bytes([buf[3], buf[4]]) as f32 * ACCEL_TO_MS2,
-            z: i16::from_le_bytes([buf[5], buf[6]]) as f32 * ACCEL_TO_MS2,
-        })
+        Ok(self.read_burst().await?.accel)
     }
 
     async fn read_burst(&mut self) -> Result<ImuBurst, SPI::Error> {
-        // Gyro (0x22..0x27) en accel (0x28..0x2D) liggen aaneengesloten en
-        // IF_INC staat aan (CTRL3_C), dus één burst van 12 bytes volstaat.
+        // De INT1-pin is de klok. Hoog = data-ready (of al gelezen); laag =
+        // wacht op de volgende rising edge. De 500 µs is alleen een watchdog.
         if self.int1.is_low().unwrap_or(true) {
-            let _ = self.int1.wait_for_rising_edge().await;
+            if with_timeout(
+                Duration::from_micros(500),
+                self.int1.wait_for_rising_edge(),
+            )
+            .await
+            .is_err()
+            {
+                crate::sync::INT_TIMEOUTS.fetch_add(1, Ordering::Relaxed);
+            }
         }
+
         let mut buf = [0u8; 13];
         buf[0] = OUTX_L_G | READ_BIT;
         self.spi.transfer_in_place(&mut buf).await?;
