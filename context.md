@@ -157,6 +157,115 @@ cargo build --release   # OK
 
 Alleen bestaande dead-code/`proc-macro-error2`-warnings.
 
+## Latency-onderzoek (dec 2026)
+
+Symptoom: 4–8 s vertraging tussen stick en servo/motoren, variabel, met de
+motoren erbij. De servo-uitgang in de logs was wel steeds actueel, dus het
+probleem zit vóór de actuatie.
+
+### Verdachte oorzaken
+
+1. **Thread-executor verhongert.** De rate-loop draait op P0 en gebruikt bij
+   6.7 kHz bijna de hele CPU (`max_compute` 150–260 µs bij een periode van
+   149 µs). `receiver_task` en `attitude_task` draaiden allebei op de
+   thread-executor. Als die te weinig CPU krijgt, blijven `THROTTLE` en
+   `PILOT_INPUT` seconden lang staan.
+2. **`Ticker::every(1ms)` haalt in.** Embassy's `Ticker` zet bij achterstand
+   de deadline steeds met één periode vooruit en vuurt dus meteen opnieuw.
+   De attitude-task wordt daardoor een CPU-vreter die de receiver nog verder
+   uithongert. Dit verklaart het variabele, oplopende gedrag.
+3. **CRSF-framer liep vol.** `receive()` las 64 bytes maar consumeerde één
+   frame per keer; de 512-byte buffer liep vol en gaf steeds het **oudste**
+   frame terug (~0.4 s extra, en veel resyncs).
+4. **`defmt` in de armed-loop.** `defmt-rtt` schrijft met interrupts uit
+   (critical section) en blokkeert als de RTT-buffer vol is. De 1 Hz-logs,
+   `tx alive` en de failsafe-warn (elke 6.7 kHz-tick!) konden de P0-loop
+   laten stilstaan.
+
+### Aangepast
+
+- **Receiver op een eigen P1-executor** (`SWI_IRQ_2`) en **attitude op P2**
+  (`SWI_IRQ_1`), boven de thread-executor maar onder de rate-loop (P0) en de
+  async-drivers (P1/P2). De receiver kan dus niet verhongeren door de
+  attitude-taak of de rate-loop.
+- **Attitude-scheduler haalt niet meer in**: bij meer dan één periode
+  achterstand wordt de tick overgeslagen (`ATT_LATE`).
+- **VQF alleen draaien waar nodig**: in Angle-mode of zolang de FC disarmed
+  is (tilt-check). In Rate-mode (armed) wordt de VQF overgeslagen; die kost
+  anders ~3 ms per update en hield de attitude-taak op ~179 Hz.
+- **CRSF-framer leest nu alle frames leeg en geeft het nieuwste RC-frame**
+  terug; leesblok 64 → 32 bytes; buffer groeit niet meer vol.
+- **Loggen tijdens het armen uit**: `[RATE]`, `rc:`, `rate … Hz` en
+  `tx alive` alleen ontspannen. De failsafe-warn is eenmalig i.p.v. elke tick.
+- **`defmt-rtt` non-blocking** (`disable-blocking-mode` +
+  `drop-on-contention`): als de probe USB wegvalt blokkeert de MCU niet meer
+  met interrupts uit; volle RTT-frames worden gedropt i.p.v. de FC te
+  bevriezen. Ook blijven interrupts aan tijdens het loggen.
+- **`[DIAG]`-dump bij disarm** met de cijfers van de sessie.
+
+### De `[DIAG]`-regel
+
+```text
+[DIAG] dur=...ms | rc=...Hz gapMax=...ms bad=... backlogMax=...B |
+       rxLoss=... rxMaxLoss=...ms rxLossTot=...ms | att=...Hz late=... |
+       rate=...Hz load=...% compAvg=...us |
+       inAgeMax=...ms spAgeMax=...ms |
+       loopMax=...us compMax=...us dynMax=...us intTo=...
+```
+
+- `rc`, `gapMax`: frame-rate en grootste gat van de RX-link.
+- `rxLoss`, `rxMaxLoss`, `rxLossTot`: aantal en duur van de
+  linkonderbrekingen in de sessie.
+- `bad`, `backlogMax`: framer-resyncs en grootste bufferbacklog.
+- `att`, `late`: werkelijke attitude-rate en overgeslagen ticks.
+- `load`, `compAvg`: CPU-belasting van de rate-loop.
+- `inAgeMax`: leeftijd van het RC-frame op het moment van actuatie.
+- `spAgeMax`: leeftijd van het rate-setpoint op het moment van actuatie.
+
+Interpretatie:
+
+- `inAgeMax` van seconden → receiver was gestarveerd (nu opgelost).
+- `rc` laag of `gapMax` groot → het probleem zit in de ELRS/ground-station
+  uplink, niet in de FC.
+- `load` ≈ 100 % → rate-loop heeft te weinig headroom; dan filters/notch
+  verlichten of de rate verlagen.
+- `late` hoog → attitude-task haalt de 1 kHz niet (maar blokkeert de
+  receiver niet meer).
+
+## Motorrichting via de FC (dec 2026)
+
+- `Platform::init` roept nu `frame.set_direction(true)` aan: per motor
+  **DShot 7** (normaal) of **8** (omgekeerd), daarna **12** (opslaan in de
+  ESC-EEPROM).
+- `MotorController::normal`: `true` → DShot 7, `false` → DShot 8. De flags
+  staan in `src/frames/tri_copter.rs` (`init`):
+  links = false, rechts = true, achter = false. Pas ze aan op de fysieke
+  opstelling en flash opnieuw.
+- De ESCs moeten bij de boot **gevoed** zijn (3S aan vóór/tegelijk met de
+  Pico), anders missen ze de commando's. Daarna is de richting persistent.
+- AM32 "Reversed" hoeft niet meer handmatig; de FC zet de richting en slaat
+  die op. Niet beide door elkaar gebruiken.
+- Props eraf tijdens het testen; daarna de passende CW/CCW-prop monteren.
+
+## RX-failsafe / hold (dec 2026)
+
+- **Niet meer disarmen op één frame.** In `src/tasks/rx.rs`:
+  - `ARM_DEBOUNCE = 250 ms`: `armed = false` moet 250 ms aanhouden voordat
+    de FC echt disarmt. Kortere glitch → de laatste throttle/setpoints
+    blijven staan (de atomics worden niet overschreven met failsafe-waarden).
+  - `RX_FAILSAFE_TIMEOUT = 500 ms` zonder enig geldig frame → `State::Failsafe`
+    + `FailsafeAction::Land` (rate-task stopt de motoren).
+  - `RX recovered` wordt alleen nog gelogd bij dips ≥ 250 ms; korte dips
+    worden geteld (`RX_LOSSES`, `RX_MAX_LOSS_US`, `RX_LOSS_TOTAL_US`) en
+    verschijnen in `[DIAG]`. Zo veroorzaakt de log zelf geen nieuwe dip.
+  - `RX_LOST`-system-error wordt bij herstel weer gewist.
+- De **receiver draait op de P1-executor** (`SWI_IRQ_2`), zodat de
+  attitude-taak (P2) of de rate-loop (P0) hem niet kan uithongeren.
+- Een bewuste disarm via de zender duurt nu dus ~250 ms; een korte
+  linkdip (<250 ms) houdt de laatste input vast.
+- De `[DIAG]`-dump toont nog steeds `gapMax`, `rc` en `bad`, dus een
+  RX-drop is achteraf terug te zien.
+
 ## Bekend / volgende stappen
 
 - **FIFO + watermark** is nog niet geïmplementeerd (bewust uitgesteld). Dat is
@@ -164,5 +273,12 @@ Alleen bestaande dead-code/`proc-macro-error2`-warnings.
 - De `int_timeouts` komen van gemiste INT-edges terwijl de rate-task bezig is.
   Opties: korte 2-byte `STATUS_REG`/GDA-check, latched INT (`LIR=1`), of een
   altijd-gewapende ISR/Signal.
-- Servo testen op een **5V BEC** met gemeenschappelijke ground.
+- **Rate-loop leest soms te snel**: in disarmed logs 8–12,6 kHz terwijl de
+  ODR 6,67 kHz is. `is_low()` op de gepulste INT is een race; `read_burst()`
+  leest dan dezelfde sample opnieuw. STATUS_REG/GDA-check of latched INT lost
+  dit op. Armed gemiddeld ~6,3 kHz met ~50 `intTo`/s.
+- Servo op een **5V BEC** met gemeenschappelijke ground (los van de
+  4–8 s: dat is een voeding/servo-probleem, geen firmware-vertraging).
 - Rate-setpoint/PID-tuning en verdere vluchtvalidatie.
+- Na de test: `[DIAG]`-regel delen; dan weten we of de vertraging in de FC
+  (starvation) of in de uplink zat.

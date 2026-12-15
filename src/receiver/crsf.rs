@@ -23,8 +23,12 @@ use strum::FromRepr;
 pub struct CrsfReceiver<U: UartRead> {
     uart: U,
     framer: CrsfFramer,
-    buf: [u8; 64],
+    buf: [u8; READ_CHUNK],
 }
+
+/// Kleinere leesblokken dan 64 bytes: de framer hoeft dan niet op een volgend
+/// frame te wachten voordat hij het huidige kan afleveren.
+const READ_CHUNK: usize = 32;
 
 /// Eigen CRSF-framer. De `crsf`-crate parser (2.0.1) popt altijd 64 bytes per
 /// frame, ook bij korte frames; daardoor raakt de stream uit sync. Deze framer
@@ -44,10 +48,16 @@ impl CrsfFramer {
     }
 
     fn push(&mut self, bytes: &[u8]) {
+        crate::sync::RC_BYTES.fetch_add(bytes.len() as u32, Ordering::Relaxed);
         let space = self.buf.len() - self.len;
         let n = bytes.len().min(space);
         self.buf[self.len..self.len + n].copy_from_slice(&bytes[..n]);
         self.len += n;
+        if n < bytes.len() {
+            // Framer liep vol; tel als fout en laat de rest vallen.
+            crate::sync::RC_BAD.fetch_add(1, Ordering::Relaxed);
+        }
+        crate::sync::RC_MAX_BACKLOG.fetch_max(self.len as u32, Ordering::Relaxed);
     }
 
     fn next(&mut self, out: &mut [u8; 64]) -> Option<usize> {
@@ -87,6 +97,7 @@ impl CrsfFramer {
             let calculated = Crc::<u8>::new(&CRC_8_DVB_S2).checksum(&self.buf[2..total - 1]);
             if crc != calculated {
                 // Valse sync; schuif één byte op en zoek opnieuw.
+                crate::sync::RC_BAD.fetch_add(1, Ordering::Relaxed);
                 self.buf.copy_within(1..self.len, 0);
                 self.len -= 1;
                 continue;
@@ -110,7 +121,7 @@ impl<U: UartRead> CrsfReceiver<U> {
         Self {
             uart,
             framer: CrsfFramer::new(),
-            buf: [0; 64],
+            buf: [0; READ_CHUNK],
         }
     }
 }
@@ -134,10 +145,8 @@ impl<U: UartRead> Receiver for CrsfReceiver<U> {
     type Error = CrsfError<U::Error>;
     async fn receive(&mut self) -> Result<RcChannels, Self::Error> {
         loop {
-            match self.uart.read_exact(&mut self.buf).await {
-                Ok(()) => self.framer.push(&self.buf),
-                Err(e) => Err(CrsfError::Uart(e))?,
-            }
+            // Verwerk eerst alles wat al in de framer staat. Zo loopt de
+            // buffer niet vol en krijgt de besturing het nieuwste frame.
             let mut latest: Option<RcChannels> = None;
             let mut frame = [0u8; 64];
 
@@ -157,7 +166,9 @@ impl<U: UartRead> Receiver for CrsfReceiver<U> {
                                     Ok(Packet::RcChannels(ch)) => latest = Some(map_channels(&ch)),
                                     Ok(_) => {}
                                     Err(e) => {
-                                        defmt::warn!("crsf: {}", defmt::Debug2Format(&e))
+                                        if !SYSTEM.is_armed() {
+                                            defmt::warn!("crsf: {}", defmt::Debug2Format(&e))
+                                        }
                                     }
                                 }
                             }
@@ -315,12 +326,22 @@ impl<U: UartRead> Receiver for CrsfReceiver<U> {
                         }
                     }
                     Err(e) => {
-                        defmt::warn!("CRSF: PacketError: {}", defmt::Debug2Format(&e))
+                        crate::sync::RC_BAD.fetch_add(1, Ordering::Relaxed);
+                        if !SYSTEM.is_armed() {
+                            defmt::warn!("CRSF: PacketError: {}", defmt::Debug2Format(&e))
+                        }
                     }
                 }
-                if let Some(ch) = latest {
-                    return Ok(ch);
-                }
+            }
+
+            if let Some(ch) = latest {
+                return Ok(ch);
+            }
+
+            // Geen compleet frame in de buffer: lees een nieuw blok.
+            match self.uart.read_exact(&mut self.buf).await {
+                Ok(()) => self.framer.push(&self.buf),
+                Err(e) => Err(CrsfError::Uart(e))?,
             }
         }
     }

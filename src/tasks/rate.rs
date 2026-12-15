@@ -5,7 +5,9 @@ use embassy_time::Instant;
 use crate::filters::dynamic_notch::{DynamicNotch, DynamicNotchConfig};
 use crate::filters::rpm_filter::{self, RpmFilter};
 use crate::sync::{
-    AtomicPid, IMU_ALIVE, IMU_TICKS, MAX_COMPUTE_US, MAX_DYN_US, MAX_LOOP_US, Sender, TUNE_DIRTY,
+    AtomicPid, IMU_ALIVE, IMU_TICKS, INPUT_TS_US, MAX_COMPUTE_US, MAX_DYN_US, MAX_INPUT_AGE_US,
+    MAX_LOOP_US, MAX_SP_AGE_US, RATE_COMPUTE_SUM_US, RATE_SAMPLES, SERVO_MAX_US, SERVO_MIN_US,
+    SP_TS_US, Sender, TUNE_DIRTY,
 };
 use crate::{
     config::{Frame, GYRO_FILTER_CUTOFF_HZ, Imu, MOTOR_POLE_PAIRS, RATE_FREQ_HZ, frame, imu},
@@ -40,7 +42,7 @@ pub async fn rate_task(
     let mut dyn_notch = DynamicNotch::new(RATE_FREQ_HZ as f32, DynamicNotchConfig::default());
 
     let mut counter = 0.0;
-    let mut total_duration_nanos: u64 = 0;
+    let mut was_failsafe = false;
 
     let times_a_sec = 1.0;
     let print_after_ticks = RATE_FREQ_HZ as f32 / times_a_sec;
@@ -96,13 +98,35 @@ pub async fn rate_task(
                 PID_VALS[YAW_AXIS].get(),
             ];
             rate_pids.set_all(gains);
-            defmt::info!("[RATE]: Pid vals updated to: {}", gains);
+            // Geen defmt-log hier: dit draait in de P0-rate-task. Een
+            // RTT-write met interrupts uit kan de hele control-loop
+            // bevriezen (zeker na live tuning). De TuneAck over CRSF is
+            // de bevestiging.
         }
 
         let current_state = SYSTEM.get_state();
+        if current_state == State::Failsafe && !was_failsafe {
+            defmt::warn!("Failsafe triggered");
+        }
+        was_failsafe = current_state == State::Failsafe;
         match current_state {
             State::Armed => {
                 let sp = rate_setpoints.get();
+                let sp_now_us = Instant::now().as_micros() as u32;
+                let sp_ts = SP_TS_US.load(Ordering::Relaxed);
+                if sp_ts != 0 {
+                    MAX_SP_AGE_US.fetch_max(
+                        sp_now_us.wrapping_sub(sp_ts),
+                        Ordering::Relaxed,
+                    );
+                }
+                let in_ts = INPUT_TS_US.load(Ordering::Relaxed);
+                if in_ts != 0 {
+                    MAX_INPUT_AGE_US.fetch_max(
+                        sp_now_us.wrapping_sub(in_ts),
+                        Ordering::Relaxed,
+                    );
+                }
 
                 let pid = rate_pids.update(sp, filtered_gyro, RATE_DT);
 
@@ -110,6 +134,11 @@ pub async fn rate_task(
                 // De frame-mixer stopt bij idle alleen de motoren; servo's
                 // blijven actief, zodat yaw op de grond ook werkt.
                 let out = frame.apply(throttle_now, pid);
+                if out.servo_count > 0 {
+                    let servo_us = out.servo_us[0] as u32;
+                    SERVO_MIN_US.fetch_min(servo_us, Ordering::Relaxed);
+                    SERVO_MAX_US.fetch_max(servo_us, Ordering::Relaxed);
+                }
                 telemetry = Some((sp, pid, out));
 
                 let raw_telemetry = frame.poll_telemetry();
@@ -124,7 +153,6 @@ pub async fn rate_task(
                 frame.stop_all();
             }
             State::Failsafe => {
-                defmt::warn!("Failsafe triggerd");
                 rate_pids.reset();
                 match SYSTEM.get_failsafe() {
                     FailsafeAction::None => {
@@ -137,27 +165,36 @@ pub async fn rate_task(
             }
         }
 
+        let compute_us = start.elapsed().as_micros() as u32;
         MAX_LOOP_US.fetch_max(loop_start.elapsed().as_micros() as u32, Ordering::Relaxed);
-        MAX_COMPUTE_US.fetch_max(start.elapsed().as_micros() as u32, Ordering::Relaxed);
-        total_duration_nanos += start.elapsed().as_nanos();
+        MAX_COMPUTE_US.fetch_max(compute_us, Ordering::Relaxed);
+        RATE_SAMPLES.fetch_add(1, Ordering::Relaxed);
+        RATE_COMPUTE_SUM_US.fetch_add(compute_us, Ordering::Relaxed);
 
-        // Tijdelijke 1 Hz-debug: laat zien of yaw-setpoint/PID/servo-output
-        // überhaupt ergens anders dan nul uitkomen.
+        // 1 Hz-debug alleen ontspannen (disarmed): `defmt` blokkeert
+        // interrupts en hoort niet in de armed-control-loop. De cijfers van
+        // een armed-sessie komen bij het disarmen in één [DIAG]-regel.
         counter += 1.0;
         if counter >= print_after_ticks {
             counter = 0.0;
-            match telemetry {
-                Some((sp, pid, out)) => {
-                    defmt::info!(
-                        "[RATE] thr={} sp={:?} pid={:?} servo={}us",
-                        throttle.get(),
-                        sp,
-                        pid,
-                        out.servo_us[0]
-                    );
-                }
-                None => {
-                    defmt::info!("[RATE] state={:?}", current_state);
+            if !SYSTEM.is_armed() {
+                match telemetry {
+                    Some((sp, pid, out)) => {
+                        defmt::info!(
+                            "[RATE] thr={} sp={:?} pid={:?} servo={}us",
+                            throttle.get(),
+                            sp,
+                            pid,
+                            out.servo_us[0]
+                        );
+                    }
+                    None => {
+                        defmt::info!(
+                            "[RATE] state={:?} gyro={:?}",
+                            current_state,
+                            burst.gyro
+                        );
+                    }
                 }
             }
         }

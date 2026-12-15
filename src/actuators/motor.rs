@@ -2,12 +2,14 @@ use super::channel::MotorChannel;
 
 pub struct MotorController<C> {
     channel: C,
-    pub cw: bool,
+    /// `true` = normale draairichting (DShot-commando 7),
+    /// `false` = omgekeerd (DShot-commando 8).
+    pub normal: bool,
 }
 
 impl<C: MotorChannel> MotorController<C> {
-    pub fn new(channel: C, cw: bool) -> Self {
-        Self { channel, cw }
+    pub fn new(channel: C, normal: bool) -> Self {
+        Self { channel, normal }
     }
 
     pub fn apply(&mut self, throttle: f32) {

@@ -28,6 +28,47 @@ pub static MAX_LOOP_US: AtomicU32 = AtomicU32::new(0);
 pub static MAX_COMPUTE_US: AtomicU32 = AtomicU32::new(0);
 /// Maximale tijd van `dyn_notch.process` in µs, per meetinterval.
 pub static MAX_DYN_US: AtomicU32 = AtomicU32::new(0);
+
+// --- Latency-diagnose (per arm-sessie) -------------------------------------
+/// Aantal rate-loops in deze sessie.
+pub static RATE_SAMPLES: AtomicU32 = AtomicU32::new(0);
+/// Som van de compute-tijd per rate-loop (µs), voor de CPU-belasting.
+pub static RATE_COMPUTE_SUM_US: AtomicU32 = AtomicU32::new(0);
+/// Tijdstip (µs) waarop de receiver voor het laatst een RC-frame zag.
+pub static INPUT_TS_US: AtomicU32 = AtomicU32::new(0);
+/// Tijdstip (µs) waarop de attitude-taak voor het laatst setpoints zette.
+pub static SP_TS_US: AtomicU32 = AtomicU32::new(0);
+/// Maximale leeftijd van de RC-input op het moment van actuatie.
+pub static MAX_INPUT_AGE_US: AtomicU32 = AtomicU32::new(0);
+/// Maximale leeftijd van het rate-setpoint op het moment van actuatie.
+pub static MAX_SP_AGE_US: AtomicU32 = AtomicU32::new(0);
+/// Geldige RC-frames in deze sessie.
+pub static RC_FRAMES: AtomicU32 = AtomicU32::new(0);
+/// Bytes van de CRSF-UART gelezen in deze sessie.
+pub static RC_BYTES: AtomicU32 = AtomicU32::new(0);
+/// Framer-resyncs/CRC-fouten/overflows in deze sessie.
+pub static RC_BAD: AtomicU32 = AtomicU32::new(0);
+/// Grootste gat tussen twee RC-frames (µs).
+pub static RC_MAX_GAP_US: AtomicU32 = AtomicU32::new(0);
+/// Tijdstip (µs) van het vorige RC-frame.
+pub static RC_LAST_US: AtomicU32 = AtomicU32::new(0);
+/// Grootste framer-backlog (bytes).
+pub static RC_MAX_BACKLOG: AtomicU32 = AtomicU32::new(0);
+/// Aantal attitude-ticks in deze sessie.
+pub static ATT_TICKS: AtomicU32 = AtomicU32::new(0);
+/// Aantal keren dat de attitude-taak een tick had gemist (en oversloeg).
+pub static ATT_LATE: AtomicU32 = AtomicU32::new(0);
+/// Aantal RX-linkonderbrekingen in deze sessie.
+pub static RX_LOSSES: AtomicU32 = AtomicU32::new(0);
+/// Langste RX-onderbreking (µs) in deze sessie.
+pub static RX_MAX_LOSS_US: AtomicU32 = AtomicU32::new(0);
+/// Totale RX-onderbrekingstijd (µs) in deze sessie.
+pub static RX_LOSS_TOTAL_US: AtomicU32 = AtomicU32::new(0);
+/// Minimale/maximale servo-output (µs) in deze sessie.
+pub static SERVO_MIN_US: AtomicU32 = AtomicU32::new(u32::MAX);
+pub static SERVO_MAX_US: AtomicU32 = AtomicU32::new(0);
+/// Starttijd (µs) van de huidige arm-sessie.
+pub static SESSION_START_US: AtomicU32 = AtomicU32::new(0);
 // queue for imu data
 pub const IMU_QUEUE_CAPACITY: usize = 16;
 pub type ImuQueue = Queue<ImuBurst, IMU_QUEUE_CAPACITY>;

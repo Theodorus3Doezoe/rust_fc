@@ -17,6 +17,8 @@ pub struct Platform {
     pub rx: receiver::Concrete,
     pub crsf_tx: <ActiveBoard as Board>::CrsfTx,
     pub rate_spawner: SendSpawner,
+    pub aux_spawner: SendSpawner,
+    pub rx_spawner: SendSpawner,
 }
 
 impl Platform {
@@ -42,7 +44,12 @@ impl Platform {
 
         // give frame init board actuator as provider to frame
 
-        let frame = frame::Concrete::init(&mut board);
+        let mut frame = frame::Concrete::init(&mut board);
+        // Zet de motordraairichting via DShot 7/8 en sla die op met 12.
+        // De ESCs moeten hiervoor gevoed zijn: doe de 3S aan vóór (of
+        // tegelijk met) de Pico, anders missen ze de commando's bij de
+        // eerste boot. Daarna staat de richting in de ESC-EEPROM.
+        frame.set_direction(true).await;
         // make the channels more seperated and dynamic
         // add generic servo driver for pwm_channels
         //
@@ -55,6 +62,8 @@ impl Platform {
         // let tx = telemetry::Concrete::init();
 
         let rate_spawner = ActiveBoard::start_rate_executor();
+        let aux_spawner = ActiveBoard::start_aux_executor();
+        let rx_spawner = ActiveBoard::start_rx_executor();
 
         Self {
             board,
@@ -64,6 +73,8 @@ impl Platform {
             rx,
             crsf_tx,
             rate_spawner,
+            aux_spawner,
+            rx_spawner,
         }
     }
 }

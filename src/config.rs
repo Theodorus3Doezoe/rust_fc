@@ -84,18 +84,21 @@ pub mod pid {
         pub kd: f32,
     }
 
+    // Bench-safe: alle gains staan bewust op 0. De FC stabiliseert dan niets;
+    // je kunt de gains via live tuning (disarmed) opbouwen of ze hier vóór een
+    // echte vlucht aanpassen. NOOIT met 0-gains vliegen.
     pub const ROLL: PidGains = PidGains {
-        kp: 0.15,
+        kp: 0.0,
         ki: 0.0,
-        kd: 0.005,
+        kd: 0.0,
     };
     pub const PITCH: PidGains = PidGains {
-        kp: 0.15,
+        kp: 0.0,
         ki: 0.0,
-        kd: 0.005,
+        kd: 0.0,
     };
     pub const YAW: PidGains = PidGains {
-        kp: 0.25,
+        kp: 0.0,
         ki: 0.0,
         kd: 0.0,
     };

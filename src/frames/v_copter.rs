@@ -129,8 +129,8 @@ impl Frame for VCopterFrame<ServoPin, ConcreteMotor> {
     }
 
     async fn set_direction(&mut self, permanent: bool) {
-        let cmd_left = if self.motor_left.cw { 7 } else { 8 };
-        let cmd_right = if self.motor_right.cw { 7 } else { 8 };
+        let cmd_left = if self.motor_left.normal { 7 } else { 8 };
+        let cmd_right = if self.motor_right.normal { 7 } else { 8 };
         for _ in 0..10 {
             self.motor_left.command(cmd_left);
             self.motor_right.command(cmd_right);

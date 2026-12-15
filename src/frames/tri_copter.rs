@@ -38,6 +38,10 @@ impl Frame for TriCopterFrame<ServoPin, ConcreteMotor> {
             .expect("Could not take rear motor pin");
         Self {
             servo: ServoController::new(servo_pin, 0.0, false, SERVO_FREQ_HZ),
+            // true = DShot 7 (normaal), false = DShot 8 (omgekeerd).
+            // Voor een tri: de twee voorste tegengesteld; de achterste zo dat
+            // de tail-servo genoeg bereik heeft. Pas deze flags aan op de
+            // fysieke opstelling en flash opnieuw.
             motor_left: MotorController::new(motor_left, false),
             motor_right: MotorController::new(motor_right, true),
             motor_back: MotorController::new(motor_back, false),
@@ -98,9 +102,9 @@ impl Frame for TriCopterFrame<ServoPin, ConcreteMotor> {
     }
 
     async fn set_direction(&mut self, permanent: bool) {
-        let cmd_left = if self.motor_left.cw { 7 } else { 8 };
-        let cmd_right = if self.motor_right.cw { 7 } else { 8 };
-        let cmd_back = if self.motor_back.cw { 7 } else { 8 };
+        let cmd_left = if self.motor_left.normal { 7 } else { 8 };
+        let cmd_right = if self.motor_right.normal { 7 } else { 8 };
+        let cmd_back = if self.motor_back.normal { 7 } else { 8 };
         for _ in 0..10 {
             self.motor_left.command(cmd_left);
             self.motor_right.command(cmd_right);

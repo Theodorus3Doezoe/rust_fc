@@ -1,11 +1,13 @@
-use embassy_time::{Duration, Instant, Ticker};
+use core::sync::atomic::Ordering;
+
+use embassy_time::{Duration, Instant, Timer};
 
 use crate::{
     config::ATTITUDE_FREQ_HZ,
     controllers::p_controller::AngleController,
     filters::vqf,
     state::{ArmBlockFlags, FlightMode, SYSTEM},
-    sync::{AtomicRates, ImuConsumer},
+    sync::{ATT_LATE, ATT_TICKS, AtomicRates, ImuConsumer, SP_TS_US},
     types::{ImuBurst, Rates, Vec3},
 };
 
@@ -17,12 +19,14 @@ pub async fn attitude_task(
 ) {
     const MAX_YAW_RATE: f32 = f32::to_radians(180.0);
     const MAX_TILT_RATE: f32 = f32::to_radians(180.0);
+    const MAX_RATE_RAD_S: f32 = f32::to_radians(180.0);
 
     const ATTITUDE_DT: core::time::Duration =
         core::time::Duration::from_micros(1_000_000 / ATTITUDE_FREQ_HZ as u64);
     // defmt::info!("Attitude dt: {} µs", ATTITUDE_DT.as_micros() as u32);
     let mut vqf = vqf::VqfFilter::new(ATTITUDE_DT);
-    let mut ticker = Ticker::every(Duration::from_hz(ATTITUDE_FREQ_HZ as u64));
+    let period = Duration::from_micros(1_000_000 / ATTITUDE_FREQ_HZ as u64);
+    let mut next = Instant::now() + period;
 
     let roll_kp: f32 = 6.0;
     let pitch_kp: f32 = 6.0;
@@ -30,16 +34,21 @@ pub async fn attitude_task(
     let roll_controller = AngleController::new(roll_kp, MAX_TILT_RATE);
     let pitch_controller = AngleController::new(pitch_kp, MAX_TILT_RATE);
 
-    let mut counter = 0.0;
-
-    let mut total_duration_nanos: u64 = 0;
-
-    let times_a_sec = 0.5;
-    let print_after_ticks = ATTITUDE_FREQ_HZ as f32 / times_a_sec;
+    let mut last_att_log = Instant::now();
 
     loop {
-        ticker.next().await;
+        Timer::at(next).await;
         let start = Instant::now();
+
+        // Niet inhalen. De oude `Ticker::every(1ms)` vuurde bij achterstand
+        // meteen opnieuw, waardoor deze taak de executor volledig kon
+        // bezetten en de receiver staarde (seconden vertraging).
+        if start >= next + period {
+            ATT_LATE.fetch_add(1, Ordering::Relaxed);
+            next = start + period;
+        } else {
+            next += period;
+        }
 
         let mut count = 0u32;
         let mut sum_gyro = Rates::default();
@@ -76,12 +85,36 @@ pub async fn attitude_task(
             },
         };
 
-        let orientation = vqf.update(avg);
+        let mode = SYSTEM.get_flight_mode();
+        let armed = SYSTEM.is_armed();
 
-        let (roll, pitch, yaw) = orientation.euler_angles();
+        // VQF alleen draaien als we hem echt nodig hebben: Angle-mode of de
+        // tilt-check vóór het armen. In Rate-mode (armed) is de oriëntatie
+        // ongebruikt en kost de VQF ~3 ms per update.
+        // Let op: bij een mode-switch Rate -> Angle in de vlucht moet de VQF
+        // opnieuw convergeren.
+        let (roll, pitch, yaw) = if mode == FlightMode::Angle || !armed {
+            let orientation = vqf.update(avg);
+            let (roll, pitch, yaw) = orientation.euler_angles();
+            (roll, pitch, yaw)
+        } else {
+            (0.0, 0.0, 0.0)
+        };
 
-        // remove magic numbers
-        if !SYSTEM.is_armed() {
+        // Eenmaal per seconde de VQF-hoek tonen zolang we disarmed zijn.
+        // Zo kun je controleren of "plat" ook echt ~0° is; in Angle mode is
+        // dit de referentie waar de craft naartoe regelt.
+        if !armed && last_att_log.elapsed() >= Duration::from_secs(1) {
+            last_att_log = Instant::now();
+            defmt::info!(
+                "[ATT] roll={} pitch={} yaw={}",
+                roll.to_degrees(),
+                pitch.to_degrees(),
+                yaw.to_degrees()
+            );
+        }
+
+        if !armed {
             let max_tilt_rad = 25.0_f32.to_radians();
             if roll.abs() > max_tilt_rad || pitch.abs() > max_tilt_rad {
                 SYSTEM.add_arm_error(ArmBlockFlags::TOO_TILTED);
@@ -90,42 +123,36 @@ pub async fn attitude_task(
             }
         }
 
-        let mut set_rates = pilot_input.get();
-
-        if SYSTEM.get_flight_mode() == FlightMode::Angle {
-            set_rates = Rates {
-                roll: roll_controller.update(pilot_input.roll.get(), roll),
-                pitch: pitch_controller.update(pilot_input.pitch.get(), pitch),
-                yaw: pilot_input.yaw.get() * MAX_YAW_RATE,
-            };
-        }
+        let stick = pilot_input.get();
+        let set_rates = if mode == FlightMode::Angle {
+            Rates {
+                roll: roll_controller.update(stick.roll, roll),
+                pitch: pitch_controller.update(stick.pitch, pitch),
+                yaw: stick.yaw * MAX_YAW_RATE,
+            }
+        } else {
+            // Rate-mode: volle stick = MAX_RATE_RAD_S (180°/s), net als Angle.
+            // Voorheen was dit de genormaliseerde stick (max 1 rad/s).
+            Rates {
+                roll: stick.roll * MAX_RATE_RAD_S,
+                pitch: stick.pitch * MAX_RATE_RAD_S,
+                yaw: stick.yaw * MAX_RATE_RAD_S,
+            }
+        };
 
         rate_setpoints.set(set_rates);
+        SP_TS_US.store(Instant::now().as_micros() as u32, Ordering::Relaxed);
+        ATT_TICKS.fetch_add(1, Ordering::Relaxed);
 
-        total_duration_nanos += start.elapsed().as_nanos();
-
-        // counter += 1.0;
-        // if counter >= print_after_ticks {
-        //     counter = 0.0;
-        //     let avg_nanos = total_duration_nanos / print_after_ticks as u64;
-        //     let avg_us = avg_nanos / 1000;
-        //     let avg_frac = (avg_nanos % 1000) / 100;
-        //     total_duration_nanos = 0;
-        //
-        //     let rest = vqf.is_rest();
-        //
-        //     defmt::info!(
-        //         "[ATT  {}.{}µs] Euler: [R: {}°, P: {}°, Y: {}°] | Cmd: [R: {}°/s, P: {}°/s, Y: {}°/s] | Rest: {}",
-        //         avg_us,
-        //         avg_frac,
-        //         roll.to_degrees(),
-        //         pitch.to_degrees(),
-        //         yaw.to_degrees(),
-        //         set_rates.roll.to_degrees(),
-        //         set_rates.pitch.to_degrees(),
-        //         set_rates.yaw.to_degrees(),
-        //         rest
-        //     );
-        // }
+        // Diagnose (alleen bij debugging aanzetten; `defmt` blokkeert
+        // interrupts en hoort niet in de armed-control-loop):
+        // defmt::info!(
+        //     "[ATT] euler=({},{}) sp=({},{},{})",
+        //     roll.to_degrees(),
+        //     pitch.to_degrees(),
+        //     set_rates.roll,
+        //     set_rates.pitch,
+        //     set_rates.yaw,
+        // );
     }
 }

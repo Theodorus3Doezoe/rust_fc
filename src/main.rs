@@ -7,6 +7,7 @@ mod actuators;
 mod boards;
 mod config;
 mod controllers;
+mod diag;
 mod filters;
 mod frames;
 mod mixers;
@@ -61,13 +62,17 @@ async fn main(spawner: Spawner) {
 
     spawner.spawn(esc_task(esc_telem_rx).unwrap());
 
-    // Receiver task
-    spawner.spawn(receiver_task(platform.rx, &THROTTLE, &PILOT_INPUT).unwrap());
+    // Receiver op de P1-executor: die mag nooit verhongeren, ook niet als de
+    // attitude-taak op P2 of de rate-loop op P0 druk bezig is.
+    platform
+        .rx_spawner
+        .spawn(receiver_task(platform.rx, &THROTTLE, &PILOT_INPUT).unwrap());
+    platform
+        .aux_spawner
+        .spawn(attitude_task(consumer, &PILOT_INPUT, &RATE_SETPOINTS).unwrap());
+
     spawner.spawn(tx_telemetry_task(platform.crsf_tx).unwrap());
-    spawner.spawn(attitude_task(consumer, &PILOT_INPUT, &RATE_SETPOINTS).unwrap());
-
     spawner.spawn(usb_task(platform.usb_dev).unwrap());
-
     spawner.spawn(safety().unwrap());
 
     SYSTEM.set_state(State::Disarmed);

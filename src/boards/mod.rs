@@ -32,6 +32,11 @@ pub trait Board: ActuatorProvider {
     fn take_usb_driver(&mut self) -> Self::UsbDriver;
     fn take_crsf_uart(&mut self) -> (Self::CrsfTx, Self::CrsfRx);
     fn start_rate_executor() -> SendSpawner;
+    /// Executor voor tijdkritische support-taken (receiver/attitude), onder de
+    /// rate-loop maar boven de thread-executor.
+    fn start_aux_executor() -> SendSpawner;
+    /// Executor op P1 speciaal voor de receiver: die mag nooit verhongeren.
+    fn start_rx_executor() -> SendSpawner;
 }
 
 use crate::config::ExcecutorPriority;

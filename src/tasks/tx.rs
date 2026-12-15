@@ -21,7 +21,6 @@ pub async fn tx_telemetry_task(mut tx: crate::config::transmitter::Concrete) {
         // if n % 100 == 0 {
         //     defmt::info!("tx alive");
         // }
-        defmt::info!("tx alive");
         match select(PING_SIGNAL.wait(), TUNING_CHANNEL.receive()).await {
             Either::First((len, data)) => {
                 let mut payload = [0u8; 12];

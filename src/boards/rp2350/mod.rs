@@ -25,6 +25,8 @@ use embassy_rp::{Peri, bind_interrupts};
 use embedded_hal_bus::spi::{ExclusiveDevice, NoDelay};
 
 use crate::boards::rp2350::excecutor::create_rate_excecutor;
+use crate::boards::rp2350::excecutor::create_aux_excecutor;
+use crate::boards::rp2350::excecutor::create_rx_excecutor;
 use crate::boards::rp2350::pio::dshot_pio::{MotorSm, PioEscDriver, take_esc_driver};
 
 use heapless::Deque;
@@ -167,6 +169,14 @@ impl Board for Rp2350Dev {
 
     fn start_rate_executor() -> embassy_executor::SendSpawner {
         create_rate_excecutor()
+    }
+
+    fn start_aux_executor() -> embassy_executor::SendSpawner {
+        create_aux_excecutor()
+    }
+
+    fn start_rx_executor() -> embassy_executor::SendSpawner {
+        create_rx_excecutor()
     }
 }
 
