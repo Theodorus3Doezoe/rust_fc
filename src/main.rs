@@ -23,10 +23,15 @@ use embassy_executor::Spawner;
 
 use crate::{
     state::{SYSTEM, State},
+    sync::{AtomicF32, AtomicRates},
     tasks::{
         imu::imu_task, notch_worker::notch_worker_task, rate::rate_task, safety_task::safety,
     },
 };
+
+// Staan nog op nul tot receiver/attitude aangesloten worden (stap 2).
+static THROTTLE: AtomicF32 = AtomicF32::new(0.0);
+static RATE_SETPOINTS: AtomicRates = AtomicRates::new();
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
@@ -37,6 +42,14 @@ async fn main(spawner: Spawner) {
     platform
         .rate_spawner
         .spawn(imu_task(platform.imu, platform.imu_rate_hz, platform.control_divisor).unwrap());
-    platform.aux_spawner.spawn(rate_task().unwrap());
+    platform.aux_spawner.spawn(
+        rate_task(
+            platform.frame,
+            &RATE_SETPOINTS,
+            &THROTTLE,
+            platform.control_rate_hz,
+        )
+        .unwrap(),
+    );
     spawner.spawn(notch_worker_task().unwrap());
 }
