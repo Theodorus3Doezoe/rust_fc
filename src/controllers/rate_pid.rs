@@ -18,6 +18,8 @@ impl RatePID {
         })
     }
 
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
     pub fn update(&mut self, setpoints: Rates, gyro: Rates, dt: f32) -> Rates {
         Rates {
             roll: self.roll.update(setpoints.roll, gyro.roll, dt),

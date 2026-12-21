@@ -5,11 +5,13 @@ use crate::{
     controllers::rate_pid::RatePID,
     state::{SYSTEM, State},
     sync::{
-        AtomicF32, AtomicPid, AtomicRates, CONTROL_SAMPLE_SIGNAL, MISSED_CONTROL_TICKS,
-        RATE_COMPUTE_SUM_US, RATE_MAX_COMPUTE_US, RATE_SAMPLES,
+        AtomicF32, AtomicPid, AtomicRates, CONTROL_SAMPLE_SIGNAL, INPUT_TS_US, MAX_INPUT_AGE_US,
+        MAX_SP_AGE_US, MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US, RATE_MAX_COMPUTE_US,
+        RATE_SAMPLES, SP_TS_US,
     },
     types::Rates,
 };
+use embassy_time::Instant;
 
 /// Rate-loop: PID + mixer + DShot-actuatie.
 ///
@@ -47,6 +49,15 @@ pub async fn rate_task(
         match SYSTEM.get_state() {
             State::Armed => {
                 let sp = rate_setpoints.get();
+                let now_us = Instant::now().as_micros() as u32;
+                let sp_ts = SP_TS_US.load(Ordering::Relaxed);
+                if sp_ts != 0 {
+                    MAX_SP_AGE_US.fetch_max(now_us.wrapping_sub(sp_ts), Ordering::Relaxed);
+                }
+                let in_ts = INPUT_TS_US.load(Ordering::Relaxed);
+                if in_ts != 0 {
+                    MAX_INPUT_AGE_US.fetch_max(now_us.wrapping_sub(in_ts), Ordering::Relaxed);
+                }
                 let pid = rate_pids.update(sp, sample.gyro, rate_dt);
                 let _ = frame.apply(throttle.get(), pid);
             }

@@ -49,6 +49,8 @@ impl Frame for TriCopterFrame<ServoPin, ConcreteMotor> {
         }
     }
 
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
     fn apply(&mut self, throttle: f32, pid: crate::types::Rates) -> FrameOutput {
         let mixer_out = self.mixer.mix(throttle, pid);
         let servo = self.servo.set_duty(mixer_out.servo_tail);
@@ -86,6 +88,8 @@ impl Frame for TriCopterFrame<ServoPin, ConcreteMotor> {
         v
     }
     // stop all helper
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
     fn stop_all(&mut self) -> FrameOutput {
         let servo_us = self.servo.set_duty(0.0);
 

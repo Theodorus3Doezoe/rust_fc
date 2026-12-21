@@ -57,6 +57,8 @@ impl PidController {
         self.config.kd = kd;
     }
 
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
     pub fn update(&mut self, setpoint: f32, gyro_measurement: f32, dt: f32) -> f32 {
         let error = setpoint - gyro_measurement;
 

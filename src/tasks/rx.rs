@@ -101,6 +101,7 @@ pub async fn receiver_task(
                 } else if !now_armed && n % 100 == 0 {
                     // Alleen loggen als we niet gewapend zijn: `defmt` schrijft
                     // met interrupts uit en hoort niet in de armed-loop.
+                    #[cfg(not(feature = "quiet-logs"))]
                     defmt::info!("rc: {}", data);
                 }
             }
@@ -116,11 +117,11 @@ pub async fn receiver_task(
                 // Pas na een langere stilte naar Failsafe.
                 if !failsafe_triggered && last_valid.elapsed() >= RX_FAILSAFE_TIMEOUT {
                     failsafe_triggered = true;
-                    defmt::warn!(
-                        "RX lost for {} ms -> failsafe",
-                        last_valid.elapsed().as_millis()
-                    );
                     if SYSTEM.is_armed() {
+                        defmt::warn!(
+                            "RX lost for {} ms -> failsafe",
+                            last_valid.elapsed().as_millis()
+                        );
                         SYSTEM.set_failsafe(FailsafeAction::Land);
                         SYSTEM.set_state(State::Failsafe);
                     }

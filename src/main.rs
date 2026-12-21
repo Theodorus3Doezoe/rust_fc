@@ -25,12 +25,14 @@ use crate::{
     state::{SYSTEM, State},
     sync::{AtomicF32, AtomicRates},
     tasks::{
-        imu::imu_task, notch_worker::notch_worker_task, rate::rate_task, safety_task::safety,
+        imu::imu_task, notch_worker::notch_worker_task, rate::rate_task, rx::receiver_task,
+        safety_task::safety,
     },
 };
 
-// Staan nog op nul tot receiver/attitude aangesloten worden (stap 2).
+// Setpoints komen later van attitude (stap 2b); throttle/pilot input komen van de receiver.
 static THROTTLE: AtomicF32 = AtomicF32::new(0.0);
+static PILOT_INPUT: AtomicRates = AtomicRates::new();
 static RATE_SETPOINTS: AtomicRates = AtomicRates::new();
 
 #[embassy_executor::main]
@@ -42,6 +44,9 @@ async fn main(spawner: Spawner) {
     platform
         .rate_spawner
         .spawn(imu_task(platform.imu, platform.imu_rate_hz, platform.control_divisor).unwrap());
+    platform.rx_spawner.spawn(
+        receiver_task(platform.rx, &THROTTLE, &PILOT_INPUT).unwrap(),
+    );
     platform.aux_spawner.spawn(
         rate_task(
             platform.frame,
