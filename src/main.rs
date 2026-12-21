@@ -34,6 +34,6 @@ async fn main(spawner: Spawner) {
     spawner.spawn(safety().unwrap());
     platform
         .rate_spawner
-        .spawn(imu_task(platform.imu, platform.control_divisor).unwrap());
+        .spawn(imu_task(platform.imu, platform.imu_rate_hz, platform.control_divisor).unwrap());
     platform.aux_spawner.spawn(rate_task().unwrap());
 }

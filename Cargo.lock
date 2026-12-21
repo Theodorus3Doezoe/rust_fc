@@ -623,6 +623,7 @@ version = "0.1.0"
 dependencies = [
  "biquad",
  "bitflags 2.13.1",
+ "cortex-m",
  "cortex-m-rt",
  "crc",
  "critical-section",

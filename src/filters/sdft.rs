@@ -49,8 +49,10 @@ impl Sdft {
         let mut sin = [0.0f32; BINS];
         for k in 0..BINS {
             let a = 2.0 * PI * k as f32 / WINDOW as f32;
-            cos[k] = cosf(a);
-            sin[k] = sinf(a);
+            // Fold the per-sample decay into the twiddle tables to save two
+            // multiplications per bin per update.
+            cos[k] = cosf(a) * DECAY;
+            sin[k] = sinf(a) * DECAY;
         }
 
         Self {
@@ -77,14 +79,14 @@ impl Sdft {
         let diff = x - DECAY_N * old;
 
         for k in 0..BINS {
-            let a = self.re[k] * DECAY;
-            let b = self.im[k] * DECAY;
-            let c = self.cos[k];
-            let s = self.sin[k];
+            let re = self.re[k];
+            let im = self.im[k];
+            let c = self.cos[k]; // DECAY * cos(w)
+            let s = self.sin[k]; // DECAY * sin(w)
 
-            // (a + jb) * (c - js) + diff
-            self.re[k] = a * c + b * s + diff;
-            self.im[k] = b * c - a * s;
+            // DECAY * (re + jim) * (c - js) + diff
+            self.re[k] = re * c + im * s + diff;
+            self.im[k] = im * c - re * s;
         }
 
         self.count += 1;
@@ -139,6 +141,11 @@ impl<const CHANNELS: usize> SdftBank<CHANNELS> {
 
     pub fn channel(&self, i: usize) -> &Sdft {
         &self.channels[i]
+    }
+
+    /// Push one channel independently (used to spread SDFT work over samples).
+    pub fn push_channel(&mut self, i: usize, x: f32) -> bool {
+        self.channels[i].push(x)
     }
 }
 

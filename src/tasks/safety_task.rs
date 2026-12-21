@@ -3,17 +3,21 @@ use embassy_time::{Duration, Instant, Timer};
 
 use crate::state::SYSTEM;
 use crate::sync::{
-    DYN_COEFF_UPDATES, DYN_MAX_ACCUM_US, DYN_MAX_APPLY_US, DYN_MAX_PEAKS_US, DYN_MAX_POWER_US,
-    DYN_MAX_TRACK_US, IMU_COMPUTE_SUM_US, IMU_LATE_READS, IMU_MAX_COMPUTE_US, IMU_TICKS,
-    INT_TIMEOUTS, MAX_DYN_US, MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US, RATE_MAX_COMPUTE_US,
-    RATE_SAMPLES,
+    DYN_COEFF_UPDATES, DYN_MAX_ACCUM_US, DYN_MAX_ANALYSIS_US, DYN_MAX_APPLY_US,
+    DYN_MAX_PEAKS_US, DYN_MAX_POWER_US, DYN_MAX_TRACK_US, DYN_PEAKS_RUNS, DYN_POWER_RUNS,
+    IMU_COMPUTE_SUM_US, IMU_LATE_READS, IMU_MAX_COMPUTE_US, IMU_TICKS, INT_TIMEOUTS,
+    MAX_DYN_US, MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US, RATE_MAX_COMPUTE_US, RATE_SAMPLES,
 };
 
 #[embassy_executor::task]
 pub async fn safety() {
     // Under quiet-logs: eerst 1 s laten settelen (opstart/RX-log), daarna 30 s stil meten.
     #[cfg(feature = "quiet-logs")]
-    Timer::after(Duration::from_secs(1)).await;
+    {
+        Timer::after(Duration::from_secs(1)).await;
+        // Gooi opstart-maxima/tellers weg zodat de meting pas nu begint.
+        crate::diag::reset_session();
+    }
 
     // Echte stall-detectie: de rate-task moet de teller laten oplopen.
     // Timer::after (i.p.v. Ticker) voorkomt inhaal-bursts na een onderbreking.
@@ -84,7 +88,7 @@ pub async fn safety() {
 
             if !SYSTEM.is_armed() {
                 defmt::info!(
-                    "rate {} Hz | int_timeouts {} | late {} | missed {} | imu_comp {} us (avg {}) | rate_comp {} us (avg {}) | max_dyn {} us | dyn acc {} pwr {} pk {} trk {} app {} us | upd {}",
+                    "rate {} Hz | int_timeouts {} | late {} | missed {} | imu_comp {} us (avg {}) | rate_comp {} us (avg {}) | max_dyn {} us | dyn acc {} anl {} pwr {} pk {} trk {} app {} us | pwrN {} pkN {} | upd {}",
                     hz,
                     INT_TIMEOUTS.swap(0, Ordering::Relaxed),
                     IMU_LATE_READS.swap(0, Ordering::Relaxed),
@@ -95,10 +99,13 @@ pub async fn safety() {
                     rate_comp_avg,
                     MAX_DYN_US.swap(0, Ordering::Relaxed),
                     DYN_MAX_ACCUM_US.swap(0, Ordering::Relaxed),
+                    DYN_MAX_ANALYSIS_US.swap(0, Ordering::Relaxed),
                     DYN_MAX_POWER_US.swap(0, Ordering::Relaxed),
                     DYN_MAX_PEAKS_US.swap(0, Ordering::Relaxed),
                     DYN_MAX_TRACK_US.swap(0, Ordering::Relaxed),
                     DYN_MAX_APPLY_US.swap(0, Ordering::Relaxed),
+                    DYN_POWER_RUNS.swap(0, Ordering::Relaxed),
+                    DYN_PEAKS_RUNS.swap(0, Ordering::Relaxed),
                     DYN_COEFF_UPDATES.swap(0, Ordering::Relaxed),
                 );
                 #[cfg(feature = "quiet-logs")]

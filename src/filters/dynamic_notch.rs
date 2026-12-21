@@ -24,7 +24,7 @@
 use biquad::{Coefficients, ToHertz, Type};
 use core::sync::atomic::Ordering;
 #[cfg(feature = "dyn-timing")]
-use embassy_time::Instant;
+use cortex_m::peripheral::DWT;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use libm::{ceilf, floorf};
@@ -32,11 +32,12 @@ use libm::{ceilf, floorf};
 use super::notch::Notch;
 use super::sdft::{BINS as SDFT_BINS, SdftBank, WINDOW as SDFT_WINDOW};
 use crate::sync::{
-    DYN_COEFF_UPDATES, DYN_RESPONSE_READY,
+    DYN_COEFF_UPDATES, DYN_PEAKS_RUNS, DYN_POWER_RUNS, DYN_RESPONSE_READY,
 };
 #[cfg(feature = "dyn-timing")]
 use crate::sync::{
-    DYN_MAX_ACCUM_US, DYN_MAX_APPLY_US, DYN_MAX_PEAKS_US, DYN_MAX_POWER_US, DYN_MAX_TRACK_US,
+    DYN_MAX_ACCUM_US, DYN_MAX_ANALYSIS_US, DYN_MAX_APPLY_US, DYN_MAX_PEAKS_US,
+    DYN_MAX_POWER_US, DYN_MAX_TRACK_US,
 };
 use crate::types::Rates;
 
@@ -62,6 +63,12 @@ pub struct NotchResponse {
 pub static DYN_NOTCH_REQUESTS: Channel<CriticalSectionRawMutex, NotchRequest, 8> = Channel::new();
 pub static DYN_NOTCH_RESPONSES: Channel<CriticalSectionRawMutex, NotchResponse, 8> =
     Channel::new();
+
+#[cfg(feature = "dyn-timing")]
+#[inline]
+fn cycles_to_us(cycles: u32) -> u32 {
+    cycles / (embassy_rp::clocks::clk_sys_freq() / 1_000_000).max(1)
+}
 
 /// Target analysis rate. 8 kHz / 6 = 1333 Hz, so a bin is ~18.5 Hz.
 const TARGET_ANALYSIS_HZ: f32 = 1333.0;
@@ -127,6 +134,10 @@ pub struct DynamicNotch {
     decim: usize,
     decim_count: usize,
     decim_acc: [f32; 3],
+    /// One decimated sample waiting to be pushed into the 3 SDFT channels, one axis per gyro sample.
+    pending_sdft_sample: Option<[f32; 3]>,
+    pending_sdft_axis: usize,
+    pending_sdft_ready: bool,
     sdft: SdftBank<3>,
     /// Instantaneous bin powers and the window-averaged spectrum.
     power: [f32; SDFT_BINS],
@@ -175,6 +186,9 @@ impl DynamicNotch {
             decim,
             decim_count: 0,
             decim_acc: [0.0; 3],
+            pending_sdft_sample: None,
+            pending_sdft_axis: 0,
+            pending_sdft_ready: false,
             sdft: SdftBank::new(),
             power: [0.0; SDFT_BINS],
             avg_power: [[0.0; SDFT_BINS]; 3],
@@ -201,32 +215,84 @@ impl DynamicNotch {
     ///
     /// The analysis runs on the input, before the notches, so it keeps seeing
     /// the resonances it is trying to remove.
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
     pub fn process(&mut self, gyro: Rates) -> Rates {
-        self.apply_ready_coeffs();
+        // Worker is disabled for now, so skip the per-sample response check.
 
         #[cfg(feature = "dyn-timing")]
-        let accum_start = Instant::now();
+        let t0 = DWT::cycle_count();
         self.accumulate([gyro.roll, gyro.pitch, gyro.yaw]);
         #[cfg(feature = "dyn-timing")]
-        DYN_MAX_ACCUM_US.fetch_max(
-            accum_start.elapsed().as_micros() as u32,
-            Ordering::Relaxed,
-        );
-        self.analysis_step();
-
+        let t1 = DWT::cycle_count();
         #[cfg(feature = "dyn-timing")]
-        let apply_start = Instant::now();
+        DYN_MAX_ACCUM_US.fetch_max(cycles_to_us(t1.wrapping_sub(t0)), Ordering::Relaxed);
+
+        self.analysis_step();
+        if matches!(self.analysis_state, AnalysisState::Track) {
+            self.track_step();
+        }
+        #[cfg(feature = "dyn-timing")]
+        let t2 = DWT::cycle_count();
+        #[cfg(feature = "dyn-timing")]
+        DYN_MAX_ANALYSIS_US
+            .fetch_max(cycles_to_us(t2.wrapping_sub(t1)), Ordering::Relaxed);
+
+        let out = self.apply_only(gyro);
+        #[cfg(feature = "dyn-timing")]
+        let t3 = DWT::cycle_count();
+        #[cfg(feature = "dyn-timing")]
+        DYN_MAX_APPLY_US.fetch_max(cycles_to_us(t3.wrapping_sub(t2)), Ordering::Relaxed);
+        out
+    }
+
+    /// Baseline helper: apply the parked notches only (no analysis/SDFT).
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
+    pub fn apply_only(&mut self, gyro: Rates) -> Rates {
         let mut out = gyro;
         for slot in 0..self.cfg.count {
             out.roll = self.notches[0][slot].apply(out.roll);
             out.pitch = self.notches[1][slot].apply(out.pitch);
             out.yaw = self.notches[2][slot].apply(out.yaw);
         }
+        out
+    }
+
+    /// Baseline helper: SDFT accumulate only (no Power/Peaks/Track analysis) + apply.
+    #[inline(never)]
+    pub fn process_accumulate_only(&mut self, gyro: Rates) -> Rates {
+        self.accumulate([gyro.roll, gyro.pitch, gyro.yaw]);
+        self.apply_only(gyro)
+    }
+
+    /// Baseline helper: SDFT accumulate + Power/Peaks analysis (no Track/requests) + apply.
+    #[inline(never)]
+    pub fn process_power_peaks_only(&mut self, gyro: Rates) -> Rates {
         #[cfg(feature = "dyn-timing")]
-        DYN_MAX_APPLY_US.fetch_max(
-            apply_start.elapsed().as_micros() as u32,
-            Ordering::Relaxed,
-        );
+        let t0 = DWT::cycle_count();
+        self.accumulate([gyro.roll, gyro.pitch, gyro.yaw]);
+        #[cfg(feature = "dyn-timing")]
+        let t1 = DWT::cycle_count();
+        #[cfg(feature = "dyn-timing")]
+        DYN_MAX_ACCUM_US.fetch_max(cycles_to_us(t1.wrapping_sub(t0)), Ordering::Relaxed);
+
+        self.analysis_step();
+        if matches!(self.analysis_state, AnalysisState::Track) {
+            self.analysis_axis = (self.analysis_axis + 1) % 3;
+            self.analysis_state = AnalysisState::Idle;
+        }
+        #[cfg(feature = "dyn-timing")]
+        let t2 = DWT::cycle_count();
+        #[cfg(feature = "dyn-timing")]
+        DYN_MAX_ANALYSIS_US
+            .fetch_max(cycles_to_us(t2.wrapping_sub(t1)), Ordering::Relaxed);
+
+        let out = self.apply_only(gyro);
+        #[cfg(feature = "dyn-timing")]
+        let t3 = DWT::cycle_count();
+        #[cfg(feature = "dyn-timing")]
+        DYN_MAX_APPLY_US.fetch_max(cycles_to_us(t3.wrapping_sub(t2)), Ordering::Relaxed);
         out
     }
 
@@ -238,6 +304,7 @@ impl DynamicNotch {
     }
 
     /// Apply coefficients prepared by the low-priority worker task.
+    #[inline(never)]
     fn apply_ready_coeffs(&mut self) {
         if !DYN_RESPONSE_READY.load(Ordering::Acquire) {
             return;
@@ -260,7 +327,26 @@ impl DynamicNotch {
 
     /// Average `decim` gyro samples into one analysis sample, push it through
     /// the SDFT, and every full window look for peaks.
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
     fn accumulate(&mut self, v: [f32; 3]) {
+        // Push one axis of the previous decimated sample per gyro sample.
+        // This keeps the SDFT average work equal but spreads the peak over 3 samples.
+        if let Some(sample) = self.pending_sdft_sample {
+            let axis = self.pending_sdft_axis;
+            if self.sdft.push_channel(axis, sample[axis]) {
+                self.pending_sdft_ready = true;
+            }
+            self.pending_sdft_axis += 1;
+            if self.pending_sdft_axis >= 3 {
+                self.pending_sdft_sample = None;
+                if self.pending_sdft_ready {
+                    self.analysis_pending = true;
+                    self.pending_sdft_ready = false;
+                }
+            }
+        }
+
         for (acc, x) in self.decim_acc.iter_mut().zip(v) {
             *acc += x;
         }
@@ -278,14 +364,33 @@ impl DynamicNotch {
         ];
         self.decim_acc = [0.0; 3];
 
-        if self.sdft.push(sample) {
-            self.analysis_pending = true;
+        // Flush an unfinished sample if decim is ever smaller than 3.
+        while let Some(pending) = self.pending_sdft_sample {
+            let axis = self.pending_sdft_axis;
+            if self.sdft.push_channel(axis, pending[axis]) {
+                self.pending_sdft_ready = true;
+            }
+            self.pending_sdft_axis += 1;
+            if self.pending_sdft_axis >= 3 {
+                self.pending_sdft_sample = None;
+                if self.pending_sdft_ready {
+                    self.analysis_pending = true;
+                    self.pending_sdft_ready = false;
+                }
+            }
         }
+
+        self.pending_sdft_sample = Some(sample);
+        self.pending_sdft_axis = 0;
     }
 
+    /// Hot path: advance the analysis state machine by one step.
+    ///
+    /// The actual Power/Peaks/Track work lives in separate non-inlined
+    /// functions so the per-sample Idle path stays small and stable.
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
     fn analysis_step(&mut self) {
-        let cfg = self.cfg;
-
         match self.analysis_state {
             AnalysisState::Idle => {
                 if !self.analysis_pending {
@@ -293,6 +398,7 @@ impl DynamicNotch {
                 }
                 self.analysis_pending = false;
 
+                let cfg = self.cfg;
                 let bin_hz = self.fs_analysis / SDFT_WINDOW as f32;
                 let mut k_min = ceilf(cfg.min_hz / bin_hz) as usize;
                 if k_min < 1 {
@@ -316,129 +422,146 @@ impl DynamicNotch {
                 self.analysis_state = AnalysisState::Power;
             }
 
-            AnalysisState::Power => {
-                #[cfg(feature = "dyn-timing")]
-                let start = Instant::now();
-                let axis = self.analysis_axis;
-                self.power = self.sdft.channel(axis).powers();
+            AnalysisState::Power => self.power_step(),
+            AnalysisState::Peaks => self.peaks_step(),
+            AnalysisState::Track => {}
+        }
+    }
 
-                if self.avg_valid[axis] {
-                    let a = cfg.power_smoothing;
-                    for k in 0..SDFT_BINS {
-                        self.avg_power[axis][k] +=
-                            a * (self.power[k] - self.avg_power[axis][k]);
-                    }
-                } else {
-                    self.avg_power[axis] = self.power;
-                    self.avg_valid[axis] = true;
-                }
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
+    fn power_step(&mut self) {
+        let cfg = self.cfg;
+        #[cfg(feature = "dyn-timing")]
+        let start = DWT::cycle_count();
+        DYN_POWER_RUNS.fetch_add(1, Ordering::Relaxed);
+        let axis = self.analysis_axis;
+        self.power = self.sdft.channel(axis).powers();
 
-                let spec = self.avg_power[axis];
-                let mut mean = 0.0;
-                for k in self.k_min..=self.k_max {
-                    mean += spec[k];
-                }
-                mean /= (self.k_max - self.k_min + 1) as f32;
-                self.threshold = mean * cfg.peak_ratio;
-                self.chosen_n = 0;
-                self.analysis_state = AnalysisState::Peaks;
-                #[cfg(feature = "dyn-timing")]
-                DYN_MAX_POWER_US.fetch_max(
-                    start.elapsed().as_micros() as u32,
-                    Ordering::Relaxed,
-                );
+        if self.avg_valid[axis] {
+            let a = cfg.power_smoothing;
+            for k in 0..SDFT_BINS {
+                self.avg_power[axis][k] +=
+                    a * (self.power[k] - self.avg_power[axis][k]);
             }
+        } else {
+            self.avg_power[axis] = self.power;
+            self.avg_valid[axis] = true;
+        }
 
-            AnalysisState::Peaks => {
-                #[cfg(feature = "dyn-timing")]
-                let start = Instant::now();
-                let axis = self.analysis_axis;
-                let spec = self.avg_power[axis];
-                let mut chosen_n = 0usize;
+        let spec = self.avg_power[axis];
+        let mut mean = 0.0;
+        for k in self.k_min..=self.k_max {
+            mean += spec[k];
+        }
+        mean /= (self.k_max - self.k_min + 1) as f32;
+        self.threshold = mean * cfg.peak_ratio;
+        self.chosen_n = 0;
+        self.analysis_state = AnalysisState::Peaks;
+        #[cfg(feature = "dyn-timing")]
+        DYN_MAX_POWER_US.fetch_max(
+            cycles_to_us(DWT::cycle_count().wrapping_sub(start)),
+            Ordering::Relaxed,
+        );
+    }
 
-                while chosen_n < cfg.count {
-                    let mut best_k = 0usize;
-                    let mut best_p = self.threshold;
-                    let mut found = false;
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
+    fn peaks_step(&mut self) {
+        let cfg = self.cfg;
+        #[cfg(feature = "dyn-timing")]
+        let start = DWT::cycle_count();
+        DYN_PEAKS_RUNS.fetch_add(1, Ordering::Relaxed);
+        let axis = self.analysis_axis;
+        let spec = self.avg_power[axis];
+        let mut chosen_n = 0usize;
 
-                    for k in self.k_min..=self.k_max {
-                        let p = spec[k];
-                        if p <= best_p {
-                            continue;
-                        }
-                        if !(p > spec[k - 1] && p >= spec[k + 1]) {
-                            continue;
-                        }
+        while chosen_n < cfg.count {
+            let mut best_k = 0usize;
+            let mut best_p = self.threshold;
+            let mut found = false;
 
-                        let mut too_close = false;
-                        for j in 0..chosen_n {
-                            let d = if k > self.chosen_k[j] {
-                                k - self.chosen_k[j]
-                            } else {
-                                self.chosen_k[j] - k
-                            };
-                            if d < self.sep {
-                                too_close = true;
-                                break;
-                            }
-                        }
-                        if too_close {
-                            continue;
-                        }
+            for k in self.k_min..=self.k_max {
+                let p = spec[k];
+                if p <= best_p {
+                    continue;
+                }
+                if !(p > spec[k - 1] && p >= spec[k + 1]) {
+                    continue;
+                }
 
-                        best_p = p;
-                        best_k = k;
-                        found = true;
-                    }
-
-                    if !found {
+                let mut too_close = false;
+                for j in 0..chosen_n {
+                    let d = if k > self.chosen_k[j] {
+                        k - self.chosen_k[j]
+                    } else {
+                        self.chosen_k[j] - k
+                    };
+                    if d < self.sep {
+                        too_close = true;
                         break;
                     }
-
-                    self.chosen_k[chosen_n] = best_k;
-                    chosen_n += 1;
+                }
+                if too_close {
+                    continue;
                 }
 
-                self.chosen_n = chosen_n;
-                self.track_slot = 0;
-                self.analysis_state = AnalysisState::Track;
-                #[cfg(feature = "dyn-timing")]
-                DYN_MAX_PEAKS_US.fetch_max(
-                    start.elapsed().as_micros() as u32,
-                    Ordering::Relaxed,
-                );
+                best_p = p;
+                best_k = k;
+                found = true;
             }
 
-            AnalysisState::Track => {
-                #[cfg(feature = "dyn-timing")]
-                let start = Instant::now();
-                let axis = self.analysis_axis;
-                let bin_hz = self.fs_analysis / SDFT_WINDOW as f32;
-
-                if self.track_slot < cfg.count {
-                    let slot = self.track_slot;
-                    let target = if slot < self.chosen_n {
-                        self.chosen_k[slot] as f32 * bin_hz
-                    } else {
-                        cfg.max_hz
-                    };
-                    self.track(axis, slot, target);
-                    self.track_slot += 1;
-                } else {
-                    self.analysis_axis = (self.analysis_axis + 1) % 3;
-                    self.analysis_state = AnalysisState::Idle;
-                }
-                #[cfg(feature = "dyn-timing")]
-                DYN_MAX_TRACK_US.fetch_max(
-                    start.elapsed().as_micros() as u32,
-                    Ordering::Relaxed,
-                );
+            if !found {
+                break;
             }
+
+            self.chosen_k[chosen_n] = best_k;
+            chosen_n += 1;
         }
+
+        self.chosen_n = chosen_n;
+        self.track_slot = 0;
+        self.analysis_state = AnalysisState::Track;
+        #[cfg(feature = "dyn-timing")]
+        DYN_MAX_PEAKS_US.fetch_max(
+            cycles_to_us(DWT::cycle_count().wrapping_sub(start)),
+            Ordering::Relaxed,
+        );
+    }
+
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
+    fn track_step(&mut self) {
+        let cfg = self.cfg;
+        #[cfg(feature = "dyn-timing")]
+        let start = DWT::cycle_count();
+        let axis = self.analysis_axis;
+        let bin_hz = self.fs_analysis / SDFT_WINDOW as f32;
+
+        if self.track_slot < cfg.count {
+            let slot = self.track_slot;
+            let target = if slot < self.chosen_n {
+                self.chosen_k[slot] as f32 * bin_hz
+            } else {
+                cfg.max_hz
+            };
+            self.track(axis, slot, target);
+            self.track_slot += 1;
+        } else {
+            self.analysis_axis = (self.analysis_axis + 1) % 3;
+            self.analysis_state = AnalysisState::Idle;
+        }
+        #[cfg(feature = "dyn-timing")]
+        DYN_MAX_TRACK_US.fetch_max(
+            cycles_to_us(DWT::cycle_count().wrapping_sub(start)),
+            Ordering::Relaxed,
+        );
     }
 
     /// Move one notch towards `target_hz`, smoothed and rate-limited, and
     /// update its biquad coefficients when it moved enough.
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
     fn track(&mut self, axis: usize, slot: usize, target_hz: f32) {
         let cfg = self.cfg;
         let max = cfg.max_hz.min(self.fs * 0.49);

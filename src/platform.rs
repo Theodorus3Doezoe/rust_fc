@@ -29,6 +29,15 @@ impl Platform {
     pub async fn init() -> Self {
         let mut board = ActiveBoard::init();
 
+        // Enable the Cortex-M DWT cycle counter for low-overhead timing diagnostics.
+        // SAFETY: single-core firmware; cortex-m peripherals are only stolen for debug setup.
+        unsafe {
+            let mut core = cortex_m::Peripherals::steal();
+            core.DCB.enable_trace();
+            cortex_m::peripheral::DWT::unlock();
+            core.DWT.enable_cycle_counter();
+        }
+
         let (imu_spi, imu_int) = board.take_imu();
 
         let mut raw_imu = imu::Raw::new(imu_spi, imu_int)

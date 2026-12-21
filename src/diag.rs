@@ -43,10 +43,13 @@ pub fn reset_session() {
     RATE_MAX_COMPUTE_US.store(0, Ordering::Relaxed);
     MAX_DYN_US.store(0, Ordering::Relaxed);
     DYN_MAX_ACCUM_US.store(0, Ordering::Relaxed);
+    DYN_MAX_ANALYSIS_US.store(0, Ordering::Relaxed);
     DYN_MAX_POWER_US.store(0, Ordering::Relaxed);
     DYN_MAX_PEAKS_US.store(0, Ordering::Relaxed);
     DYN_MAX_TRACK_US.store(0, Ordering::Relaxed);
     DYN_MAX_APPLY_US.store(0, Ordering::Relaxed);
+    DYN_POWER_RUNS.store(0, Ordering::Relaxed);
+    DYN_PEAKS_RUNS.store(0, Ordering::Relaxed);
     DYN_COEFF_UPDATES.store(0, Ordering::Relaxed);
     SESSION_START_US.store(now_us(), Ordering::Relaxed);
 }

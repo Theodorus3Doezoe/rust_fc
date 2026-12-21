@@ -21,6 +21,16 @@
 - Voorwaarde: eerst blackbox (anders niet te valideren), draaien als aparte laag-frequente task naast de 8kHz-loop (te zwaar voor in de loop zelf)
 - Daarna pas: statische frame-notch op gemeten resonanties kan eventueel vervallen als de FFT ze meepakt
 
+## Dynamic notch / SDFT / RPM optimalisaties
+- **SDFT-werk verder spreiden over ticks**: nu worden de 3 assen over 3 van de 5 gyro-samples verspreid; de 37 bins per as kunnen nog over meerdere ticks verdeeld worden (max 5 ticks per gedecimeerd sample, anders backlog/latency)
+- **SDFT-rekenwerk goedkoper**: `DECAY * cos[k]` en `DECAY * sin[k]` vooraf in de tabellen zetten (scheelt 2 vermenigvuldigingen per bin per push)
+- **Analyse-rate/window aanpassen**: `TARGET_ANALYSIS_HZ` verlagen of window/bins verkleinen (lagere gemiddelde belasting, maar grovere resolutie/tragere tracking)
+- **Analyse/coefficienten uit P0 halen**: SDFT/Peaks/Track of alleen de dure `Coefficients::from_params` naar een lage-prioriteitstaak/worker verplaatsen; P0 alleen `set_coeffs` / biquads toepassen
+- **RPM-filter coefficient-updates**: met telemetrie doet `RpmFilter::update()` ook `from_params`; dat is dezelfde dure trig-berekening. Offloaden of goedkoper maken. Zonder telemetrie notches bypassen/identity i.p.v. 18 parked 100 Hz-notches toepassen
+- **Notch-handoff**: worker nu uit i.v.m. overhead; onderzoeken of het door FPU-context in thread-mode of door Channel/critical-section/wake kwam. Alternatief: lock-free SPSC ring of per-notch double-buffer/latest-slot zonder await/critical section in P0
+- **Timing-diagnostiek**: geen `Instant::now()` per sample in de hot loop; DWT `CYCCNT` gebruiken (lage overhead) of periodiek meten. Meetcode mag de uitkomst niet beïnvloeden
+- **Meetvenster**: onder `quiet-logs` tellers pas resetten na de settle-tijd (al gedaan) zodat opstart-maxima niet in de meting blijven hangen
+
 ## Web-TUI (postcard over WebSerial)
 - Protocol blijft `postcard` (geen JSON): `FromPc`-tuning + `ToPc`-telemetrie, website praat via WebSerial direct met de FC
 - JS-codec voor postcard nabouwen (vibe-code), live PID-tuning + VQF/attitude-visualisatie, geen herflash-flow (flashen blijft handmatig via BOOTSEL/UF2)

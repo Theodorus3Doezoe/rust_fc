@@ -1,16 +1,31 @@
 use core::sync::atomic::Ordering;
 
 use crate::{
-    config::{Imu, imu},
+    actuators::dshot::state::link_at,
+    config::{Frame, GYRO_FILTER_CUTOFF_HZ, Imu, MOTOR_POLE_PAIRS, frame, imu},
+    filters::{
+        dynamic_notch::{DynamicNotch, DynamicNotchConfig},
+        gyro::GyroFilter,
+        rpm_filter::{self, RpmFilter},
+    },
     sensors::ImuError,
     state::{SYSTEM, State, SystemErrorFlags},
-    sync::{CONTROL_SAMPLE_SIGNAL, IMU_ALIVE, IMU_TICKS},
+    sync::{
+        CONTROL_SAMPLE_SIGNAL, IMU_ALIVE, IMU_COMPUTE_SUM_US, IMU_MAX_COMPUTE_US, IMU_SAMPLES,
+        IMU_TICKS,
+    },
     types::ControlSample,
 };
 
-/// Minimale baseline: alleen IMU lezen en elke `divisor`-de sample doorgeven.
+/// Baseline + gyro-LPF: IMU lezen, LPF toepassen en elke `divisor`-de sample doorgeven.
 #[embassy_executor::task]
-pub async fn imu_task(mut imu: imu::Calibrated, divisor: u32) {
+pub async fn imu_task(mut imu: imu::Calibrated, imu_rate_hz: f32, divisor: u32) {
+    let mut gyro_filter = GyroFilter::new(imu_rate_hz, GYRO_FILTER_CUTOFF_HZ);
+    const MOTORS: usize = <frame::Concrete as Frame>::MOTOR_COUNT;
+    const SLOTS: usize = MOTORS * rpm_filter::HARMONICS;
+    let mut rpm_filter = RpmFilter::<SLOTS>::new(imu_rate_hz);
+    let mut dyn_notch = DynamicNotch::new(imu_rate_hz, DynamicNotchConfig::default());
+    let cycles_per_us = (embassy_rp::clocks::clk_sys_freq() / 1_000_000).max(1);
     let mut first_sample = true;
     let mut counter: u32 = 0;
     let mut seq: u32 = 0;
@@ -39,14 +54,32 @@ pub async fn imu_task(mut imu: imu::Calibrated, divisor: u32) {
             }
         };
 
+        let start_cycles = cortex_m::peripheral::DWT::cycle_count();
+
+        let hz: [Option<f32>; MOTORS] = core::array::from_fn(|i| {
+            link_at(i)
+                .and_then(|link| link.latest())
+                .map(|t| t.erpm as f32 / 60.0 / MOTOR_POLE_PAIRS)
+        });
+        rpm_filter.update(&hz);
+        let filtered_gyro = rpm_filter.apply(burst.gyro);
+        let filtered_gyro = dyn_notch.process(filtered_gyro);
+        let filtered_gyro = gyro_filter.apply(filtered_gyro);
+
         counter += 1;
         if counter >= divisor {
             counter = 0;
             seq = seq.wrapping_add(1);
             CONTROL_SAMPLE_SIGNAL.signal(ControlSample {
-                gyro: burst.gyro,
+                gyro: filtered_gyro,
                 seq,
             });
         }
+
+        let elapsed_cycles = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(start_cycles);
+        let compute_us = elapsed_cycles / cycles_per_us;
+        IMU_MAX_COMPUTE_US.fetch_max(compute_us, Ordering::Relaxed);
+        IMU_COMPUTE_SUM_US.fetch_add(compute_us, Ordering::Relaxed);
+        IMU_SAMPLES.fetch_add(1, Ordering::Relaxed);
     }
 }
