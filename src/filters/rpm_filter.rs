@@ -1,14 +1,49 @@
 use biquad::{Coefficients, ToHertz, Type};
+use core::array::from_fn;
+use core::sync::atomic::{AtomicBool, Ordering};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
 
+use crate::sync::RPM_COEFF_UPDATES;
 use crate::types::Rates;
 
 use super::notch::Notch;
-use core::array::from_fn;
+
+#[derive(Clone, Copy)]
+pub struct RpmNotchRequest {
+    pub slot: u8,
+    pub f: f32,
+    pub fs: f32,
+    pub q: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct RpmNotchResponse {
+    pub slot: u8,
+    pub f: f32,
+    pub coeffs: Option<Coefficients<f32>>,
+}
+
+pub static RPM_NOTCH_REQUESTS: Channel<CriticalSectionRawMutex, RpmNotchRequest, 8> =
+    Channel::new();
+pub static RPM_NOTCH_RESPONSES: Channel<CriticalSectionRawMutex, RpmNotchResponse, 8> =
+    Channel::new();
+pub static RPM_RESPONSE_READY: AtomicBool = AtomicBool::new(false);
+
+/// Coefficientberekening in RAM zodat de worker geen flash-cache kan vervuilen
+/// met de biquad-code (de libm sin/cos-aanroepen blijven flash).
+#[inline(never)]
+#[unsafe(link_section = ".data")]
+pub fn compute_notch_coeffs(fs: f32, f: f32, q: f32) -> Option<Coefficients<f32>> {
+    Coefficients::from_params(Type::Notch, fs.hz(), f.hz(), q).ok()
+}
+
 pub struct RpmFilter<const SLOTS: usize> {
     notches: [[Notch; SLOTS]; 3],
     fs: f32,
     q: f32,
     f0: [f32; SLOTS],
+    pending: [bool; SLOTS],
     next: usize,
 }
 
@@ -24,6 +59,7 @@ impl<const SLOTS: usize> RpmFilter<SLOTS> {
             fs,
             q,
             f0: [100.0; SLOTS],
+            pending: [false; SLOTS],
             next: 0,
         }
     }
@@ -31,8 +67,16 @@ impl<const SLOTS: usize> RpmFilter<SLOTS> {
     #[inline(never)]
     #[unsafe(link_section = ".data")]
     pub fn update(&mut self, freqs: &[Option<f32>]) {
+        if RPM_RESPONSE_READY.load(Ordering::Acquire) {
+            self.apply_ready_coeffs();
+        }
+
         let slot = self.next % SLOTS;
         self.next = self.next.wrapping_add(1);
+
+        if self.pending[slot] {
+            return;
+        }
 
         let motor = slot / HARMONICS;
         let h = slot % HARMONICS;
@@ -49,11 +93,38 @@ impl<const SLOTS: usize> RpmFilter<SLOTS> {
             return;
         }
 
-        let coeffs = Coefficients::from_params(Type::Notch, self.fs.hz(), f.hz(), self.q).unwrap();
-        for axis in 0..3 {
-            self.notches[axis][slot].set_coeffs(coeffs);
+        let request = RpmNotchRequest {
+            slot: slot as u8,
+            f,
+            fs: self.fs,
+            q: self.q,
+        };
+        if RPM_NOTCH_REQUESTS.try_send(request).is_ok() {
+            self.pending[slot] = true;
         }
-        self.f0[slot] = f;
+    }
+
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
+    fn apply_ready_coeffs(&mut self) {
+        if !RPM_RESPONSE_READY.load(Ordering::Acquire) {
+            return;
+        }
+        while let Ok(resp) = RPM_NOTCH_RESPONSES.try_receive() {
+            let slot = resp.slot as usize;
+            if slot >= SLOTS {
+                continue;
+            }
+            if let Some(coeffs) = resp.coeffs {
+                for axis in 0..3 {
+                    self.notches[axis][slot].set_coeffs(coeffs);
+                }
+                self.f0[slot] = resp.f;
+                RPM_COEFF_UPDATES.fetch_add(1, Ordering::Relaxed);
+            }
+            self.pending[slot] = false;
+        }
+        RPM_RESPONSE_READY.store(false, Ordering::Release);
     }
 
     #[inline(never)]

@@ -52,6 +52,11 @@ pub static DYN_RESPONSE_READY: AtomicBool = AtomicBool::new(false);
 pub static VQF_MAX_US: AtomicU32 = AtomicU32::new(0);
 pub static VQF_COMPUTE_SUM_US: AtomicU32 = AtomicU32::new(0);
 pub static VQF_UPDATES: AtomicU32 = AtomicU32::new(0);
+/// ESC/DShot-telemetrie-diagnostiek.
+pub static ESC_RAW_SAMPLES: AtomicU32 = AtomicU32::new(0);
+pub static ESC_DECODED: AtomicU32 = AtomicU32::new(0);
+/// Aantal RPM-filter coefficient-updates.
+pub static RPM_COEFF_UPDATES: AtomicU32 = AtomicU32::new(0);
 
 // --- Latency-diagnose (per arm-sessie) -------------------------------------
 /// Aantal rate-loops in deze sessie.

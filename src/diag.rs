@@ -55,6 +55,9 @@ pub fn reset_session() {
     VQF_MAX_US.store(0, Ordering::Relaxed);
     VQF_COMPUTE_SUM_US.store(0, Ordering::Relaxed);
     VQF_UPDATES.store(0, Ordering::Relaxed);
+    ESC_RAW_SAMPLES.store(0, Ordering::Relaxed);
+    ESC_DECODED.store(0, Ordering::Relaxed);
+    RPM_COEFF_UPDATES.store(0, Ordering::Relaxed);
     SESSION_START_US.store(now_us(), Ordering::Relaxed);
 }
 

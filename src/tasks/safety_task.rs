@@ -6,9 +6,9 @@ use crate::sync::{
     DYN_COEFF_UPDATES, DYN_MAX_ACCUM_US, DYN_MAX_ANALYSIS_US, DYN_MAX_APPLY_US,
     DYN_MAX_PEAKS_US, DYN_MAX_POWER_US, DYN_MAX_TRACK_US, DYN_PEAKS_RUNS, DYN_POWER_RUNS,
     DYN_REQUESTS_SENT, IMU_COMPUTE_SUM_US, IMU_LATE_READS, IMU_MAX_COMPUTE_US, IMU_TICKS,
-    ATT_LATE, ATT_TICKS, INT_TIMEOUTS, MAX_DYN_US, MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US,
-    RATE_MAX_COMPUTE_US, RATE_SAMPLES, RC_BAD, RC_FRAMES, RX_LOSSES, VQF_COMPUTE_SUM_US,
-    VQF_MAX_US, VQF_UPDATES,
+    ATT_LATE, ATT_TICKS, ESC_DECODED, ESC_RAW_SAMPLES, INT_TIMEOUTS, MAX_DYN_US,
+    MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US, RATE_MAX_COMPUTE_US, RATE_SAMPLES, RC_BAD,
+    RC_FRAMES, RPM_COEFF_UPDATES, RX_LOSSES, VQF_COMPUTE_SUM_US, VQF_MAX_US, VQF_UPDATES,
 };
 
 #[embassy_executor::task]
@@ -112,7 +112,7 @@ pub async fn safety() {
 
             if !SYSTEM.is_armed() {
                 defmt::info!(
-                    "rate {} Hz | int_timeouts {} | late {} | missed {} | imu_comp {} us (avg {}) | rate_comp {} us (avg {}) | max_dyn {} us | dyn acc {} anl {} pwr {} pk {} trk {} app {} us | pwrN {} pkN {} | attN {} attLate {} vqfMax {} vqfAvg {} | rcN {} rcBad {} rxl {} | reqN {} | upd {}",
+                    "rate {} Hz | int_timeouts {} | late {} | missed {} | imu_comp {} us (avg {}) | rate_comp {} us (avg {}) | max_dyn {} us | dyn acc {} anl {} pwr {} pk {} trk {} app {} us | pwrN {} pkN {} | attN {} attLate {} vqfMax {} vqfAvg {} | rcN {} rcBad {} rxl {} | escRaw {} escOk {} rpmU {} | reqN {} | upd {}",
                     hz,
                     INT_TIMEOUTS.swap(0, Ordering::Relaxed),
                     IMU_LATE_READS.swap(0, Ordering::Relaxed),
@@ -137,6 +137,9 @@ pub async fn safety() {
                     RC_FRAMES.swap(0, Ordering::Relaxed),
                     RC_BAD.swap(0, Ordering::Relaxed),
                     RX_LOSSES.swap(0, Ordering::Relaxed),
+                    ESC_RAW_SAMPLES.swap(0, Ordering::Relaxed),
+                    ESC_DECODED.swap(0, Ordering::Relaxed),
+                    RPM_COEFF_UPDATES.swap(0, Ordering::Relaxed),
                     DYN_REQUESTS_SENT.swap(0, Ordering::Relaxed),
                     DYN_COEFF_UPDATES.swap(0, Ordering::Relaxed),
                 );

@@ -34,6 +34,8 @@ pub async fn imu_task(
     let mut first_sample = true;
     let mut counter: u32 = 0;
     let mut seq: u32 = 0;
+    #[cfg(feature = "rpm-bench")]
+    let mut bench_counter: u32 = 0;
 
     loop {
         let burst = match imu.read_burst().await {
@@ -61,6 +63,15 @@ pub async fn imu_task(
 
         let start_cycles = cortex_m::peripheral::DWT::cycle_count();
 
+        #[cfg(feature = "rpm-bench")]
+        let hz: [Option<f32>; MOTORS] = {
+            bench_counter = bench_counter.wrapping_add(1);
+            let step = (bench_counter / 8) % 2000;
+            let tri = if step < 1000 { step } else { 2000 - step } as f32;
+            let base = 300.0 + tri;
+            core::array::from_fn(|_| Some(base))
+        };
+        #[cfg(not(feature = "rpm-bench"))]
         let hz: [Option<f32>; MOTORS] = core::array::from_fn(|i| {
             link_at(i)
                 .and_then(|link| link.latest())

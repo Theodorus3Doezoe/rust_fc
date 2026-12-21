@@ -8,6 +8,7 @@ tenstar_devboard = []
 dyn-timing = []
 quiet-logs = []
 vqf-bench = []
+rpm-bench = []
 
 [dependencies]
 biquad = "0.6.0"

@@ -7,9 +7,9 @@ use crate::{
     controllers::rate_pid::RatePID,
     state::{SYSTEM, State},
     sync::{
-        AtomicF32, AtomicPid, AtomicRates, CONTROL_SAMPLE_SIGNAL, INPUT_TS_US, MAX_INPUT_AGE_US,
-        MAX_SP_AGE_US, MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US, RATE_MAX_COMPUTE_US,
-        RATE_SAMPLES, SP_TS_US,
+        AtomicF32, AtomicPid, AtomicRates, CONTROL_SAMPLE_SIGNAL, ESC_RAW_SAMPLES, INPUT_TS_US,
+        MAX_INPUT_AGE_US, MAX_SP_AGE_US, MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US,
+        RATE_MAX_COMPUTE_US, RATE_SAMPLES, SP_TS_US, Sender,
     },
     types::{ControlSample, Rates},
 };
@@ -22,6 +22,7 @@ struct RateContext {
     rate_dt: f32,
     cycles_per_us: u32,
     last_seq: Option<u32>,
+    telem_tx: Sender<'static, (usize, u64)>,
 }
 
 impl RateContext {
@@ -71,6 +72,15 @@ impl RateContext {
             }
         }
 
+        // DShot-telemetrie altijd pollen en offloaden naar esc_task.
+        let raw_telemetry = self.frame.poll_telemetry();
+        for (index, raw_opt) in raw_telemetry.iter().enumerate() {
+            if let Some(raw) = raw_opt {
+                ESC_RAW_SAMPLES.fetch_add(1, Ordering::Relaxed);
+                let _ = self.telem_tx.try_send((index, *raw));
+            }
+        }
+
         let elapsed_cycles =
             cortex_m::peripheral::DWT::cycle_count().wrapping_sub(start_cycles);
         let compute_us = elapsed_cycles / self.cycles_per_us;
@@ -89,6 +99,7 @@ pub async fn rate_task(
     frame: frame::Concrete,
     rate_setpoints: &'static AtomicRates,
     throttle: &'static AtomicF32,
+    telem_tx: Sender<'static, (usize, u64)>,
     control_rate_hz: f32,
 ) {
     let rate_dt = 1.0 / control_rate_hz;
@@ -104,6 +115,7 @@ pub async fn rate_task(
         rate_dt,
         cycles_per_us: (embassy_rp::clocks::clk_sys_freq() / 1_000_000).max(1),
         last_seq: None,
+        telem_tx,
     };
 
     loop {
