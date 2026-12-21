@@ -93,7 +93,7 @@ pub async fn attitude_task(
         // ongebruikt en kost de VQF ~3 ms per update.
         // Let op: bij een mode-switch Rate -> Angle in de vlucht moet de VQF
         // opnieuw convergeren.
-        let (roll, pitch, yaw) = if mode == FlightMode::Angle || !armed {
+        let (roll, pitch, yaw) = if armed && mode == FlightMode::Angle {
             let orientation = vqf.update(avg);
             let (roll, pitch, yaw) = orientation.euler_angles();
             (roll, pitch, yaw)

@@ -6,8 +6,8 @@ use crate::filters::dynamic_notch::{DynamicNotch, DynamicNotchConfig};
 use crate::filters::rpm_filter::{self, RpmFilter};
 use crate::sync::{
     AtomicPid, IMU_ALIVE, IMU_TICKS, INPUT_TS_US, MAX_COMPUTE_US, MAX_DYN_US, MAX_INPUT_AGE_US,
-    MAX_LOOP_US, MAX_SP_AGE_US, RATE_COMPUTE_SUM_US, RATE_SAMPLES, SERVO_MAX_US, SERVO_MIN_US,
-    SP_TS_US, Sender, TUNE_DIRTY,
+    MAX_SP_AGE_US, RATE_COMPUTE_SUM_US, RATE_SAMPLES, SERVO_MAX_US, SERVO_MIN_US, SP_TS_US, Sender,
+    TUNE_DIRTY,
 };
 use crate::{
     config::{Frame, GYRO_FILTER_CUTOFF_HZ, Imu, MOTOR_POLE_PAIRS, RATE_FREQ_HZ, frame, imu},
@@ -28,9 +28,10 @@ pub async fn rate_task(
     rate_setpoints: &'static AtomicRates,
     throttle: &'static AtomicF32,
     mut telem_tx: Sender<'static, (usize, u64)>,
+    imu_rate_hz: f32,
 ) {
-    let mut gyro_filter = GyroFilter::new(RATE_FREQ_HZ as f32, GYRO_FILTER_CUTOFF_HZ);
-    const RATE_DT: f32 = 1.0 / RATE_FREQ_HZ as f32;
+    let mut gyro_filter = GyroFilter::new(imu_rate_hz as f32, GYRO_FILTER_CUTOFF_HZ);
+    let rate_dt: f32 = 1.0 / imu_rate_hz as f32;
 
     let pid_conf = AtomicPid::pid_configs();
     let mut rate_pids =
@@ -38,20 +39,22 @@ pub async fn rate_task(
 
     const MOTORS: usize = <frame::Concrete as Frame>::MOTOR_COUNT;
     const SLOTS: usize = MOTORS * rpm_filter::HARMONICS;
-    let mut rpm_filter = RpmFilter::<SLOTS>::new(RATE_FREQ_HZ as f32);
-    let mut dyn_notch = DynamicNotch::new(RATE_FREQ_HZ as f32, DynamicNotchConfig::default());
+    let mut rpm_filter = RpmFilter::<SLOTS>::new(imu_rate_hz as f32);
+    let mut dyn_notch = DynamicNotch::new(imu_rate_hz as f32, DynamicNotchConfig::default());
 
     let mut counter = 0.0;
     let mut was_failsafe = false;
 
     let times_a_sec = 1.0;
-    let print_after_ticks = RATE_FREQ_HZ as f32 / times_a_sec;
-
+    let print_after_ticks = imu_rate_hz as f32 / times_a_sec;
+    let mut first_sample = true;
     loop {
-        let loop_start = Instant::now();
-
         let burst = match imu.read_burst().await {
             Ok(b) => {
+                if first_sample {
+                    first_sample = false;
+                    crate::sync::IMU_LATE_READS.store(0, Ordering::Relaxed);
+                }
                 IMU_ALIVE.store(true, Ordering::Relaxed);
                 IMU_TICKS.fetch_add(1, Ordering::Relaxed);
                 SYSTEM.clear_system_error(SystemErrorFlags::IMU_FAILURE);
@@ -115,20 +118,14 @@ pub async fn rate_task(
                 let sp_now_us = Instant::now().as_micros() as u32;
                 let sp_ts = SP_TS_US.load(Ordering::Relaxed);
                 if sp_ts != 0 {
-                    MAX_SP_AGE_US.fetch_max(
-                        sp_now_us.wrapping_sub(sp_ts),
-                        Ordering::Relaxed,
-                    );
+                    MAX_SP_AGE_US.fetch_max(sp_now_us.wrapping_sub(sp_ts), Ordering::Relaxed);
                 }
                 let in_ts = INPUT_TS_US.load(Ordering::Relaxed);
                 if in_ts != 0 {
-                    MAX_INPUT_AGE_US.fetch_max(
-                        sp_now_us.wrapping_sub(in_ts),
-                        Ordering::Relaxed,
-                    );
+                    MAX_INPUT_AGE_US.fetch_max(sp_now_us.wrapping_sub(in_ts), Ordering::Relaxed);
                 }
 
-                let pid = rate_pids.update(sp, filtered_gyro, RATE_DT);
+                let pid = rate_pids.update(sp, filtered_gyro, rate_dt);
 
                 let throttle_now = throttle.get();
                 // De frame-mixer stopt bij idle alleen de motoren; servo's
@@ -166,7 +163,6 @@ pub async fn rate_task(
         }
 
         let compute_us = start.elapsed().as_micros() as u32;
-        MAX_LOOP_US.fetch_max(loop_start.elapsed().as_micros() as u32, Ordering::Relaxed);
         MAX_COMPUTE_US.fetch_max(compute_us, Ordering::Relaxed);
         RATE_SAMPLES.fetch_add(1, Ordering::Relaxed);
         RATE_COMPUTE_SUM_US.fetch_add(compute_us, Ordering::Relaxed);
@@ -189,11 +185,7 @@ pub async fn rate_task(
                         );
                     }
                     None => {
-                        defmt::info!(
-                            "[RATE] state={:?} gyro={:?}",
-                            current_state,
-                            burst.gyro
-                        );
+                        defmt::info!("[RATE] state={:?} gyro={:?}", current_state, burst.gyro);
                     }
                 }
             }

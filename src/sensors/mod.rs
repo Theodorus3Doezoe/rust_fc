@@ -1,6 +1,7 @@
 pub mod calibrated_imu;
 pub mod lsm6dsox;
 pub mod mpu6500;
+pub mod sample_rate;
 
 use embedded_hal_async::spi::SpiDevice;
 

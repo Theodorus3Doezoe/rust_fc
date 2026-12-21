@@ -42,12 +42,20 @@ static ESC_QUEUE: StaticCell<SignaledQueue<(usize, u64), 16>> = StaticCell::new(
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let mut platform = platform::Platform::init().await;
+    SYSTEM.set_state(State::Disarmed);
     let queue = IMU_QUEUE.init(Queue::new());
     let (producer, consumer) = queue.split();
 
     let esc_telem_queue = ESC_QUEUE.init(SignaledQueue::new());
     let (esc_telem_tx, esc_telem_rx) = esc_telem_queue.split();
 
+    spawner.spawn(esc_task(esc_telem_rx).unwrap());
+
+    // Receiver op de P1-executor: die mag nooit verhongeren, ook niet als de
+    // attitude-taak op P2 of de rate-loop op P0 druk bezig is.
+    spawner.spawn(tx_telemetry_task(platform.crsf_tx).unwrap());
+    spawner.spawn(usb_task(platform.usb_dev).unwrap());
+    spawner.spawn(safety().unwrap());
     platform.rate_spawner.spawn(
         rate_task(
             platform.imu,
@@ -56,14 +64,10 @@ async fn main(spawner: Spawner) {
             &RATE_SETPOINTS,
             &THROTTLE,
             esc_telem_tx,
+            platform.imu_rate_hz,
         )
         .unwrap(),
     );
-
-    spawner.spawn(esc_task(esc_telem_rx).unwrap());
-
-    // Receiver op de P1-executor: die mag nooit verhongeren, ook niet als de
-    // attitude-taak op P2 of de rate-loop op P0 druk bezig is.
     platform
         .rx_spawner
         .spawn(receiver_task(platform.rx, &THROTTLE, &PILOT_INPUT).unwrap());
@@ -71,9 +75,5 @@ async fn main(spawner: Spawner) {
         .aux_spawner
         .spawn(attitude_task(consumer, &PILOT_INPUT, &RATE_SETPOINTS).unwrap());
 
-    spawner.spawn(tx_telemetry_task(platform.crsf_tx).unwrap());
-    spawner.spawn(usb_task(platform.usb_dev).unwrap());
-    spawner.spawn(safety().unwrap());
-
-    SYSTEM.set_state(State::Disarmed);
+    // SYSTEM.set_state(State::Disarmed);
 }

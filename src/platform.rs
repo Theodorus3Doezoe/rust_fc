@@ -2,6 +2,7 @@ use embassy_executor::SendSpawner;
 
 // use crate::config::{Board, BoardType, frame, imu};
 use crate::config::{ActiveBoard, frame, receiver};
+use crate::sensors::sample_rate;
 use crate::tasks::usb;
 use crate::{
     config::*,
@@ -19,6 +20,7 @@ pub struct Platform {
     pub rate_spawner: SendSpawner,
     pub aux_spawner: SendSpawner,
     pub rx_spawner: SendSpawner,
+    pub imu_rate_hz: f32,
 }
 
 impl Platform {
@@ -27,9 +29,22 @@ impl Platform {
 
         let (imu_spi, imu_int) = board.take_imu();
 
-        let raw_imu = imu::Raw::new(imu_spi, imu_int)
+        let mut raw_imu = imu::Raw::new(imu_spi, imu_int)
             .await
             .expect("Error: IMU failed to initialize");
+
+        let nominal = crate::config::RATE_FREQ_HZ as f32;
+        let imu_rate_hz = match sample_rate::measure_sample_rate_hz(&mut raw_imu, 1000).await {
+            Ok(hz) if hz >= nominal * 0.5 && hz <= nominal * 1.5 => hz,
+            Ok(hz) => {
+                defmt::warn!("Imu rate outside of range: {}", hz);
+                nominal
+            }
+            Err(_) => {
+                defmt::warn!("Imu rate measurement failed, fallback to nominal value");
+                nominal
+            }
+        };
 
         let mut imu = imu::Calibrated::new(raw_imu);
         SYSTEM.add_arm_error(ArmBlockFlags::CALIBRATING);
@@ -75,6 +90,7 @@ impl Platform {
             rate_spawner,
             aux_spawner,
             rx_spawner,
+            imu_rate_hz,
         }
     }
 }

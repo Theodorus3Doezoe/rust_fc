@@ -69,7 +69,7 @@ pub mod esc {
 pub const RATE_FREQ_HZ: u16 = <imu::Raw as Imu<imu::Spi>>::SAMPLE_RATE_HZ;
 pub const GYRO_FILTER_CUTOFF_HZ: f32 = 80.0;
 
-pub const ATTITUDE_FREQ_HZ: u16 = 1_000;
+pub const ATTITUDE_FREQ_HZ: u16 = 200;
 
 pub const SERVO_FREQ_HZ: u32 = 250;
 pub const DSHOT_SPEED_HZ: u32 = 600_000;

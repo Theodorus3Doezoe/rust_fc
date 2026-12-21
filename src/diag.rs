@@ -35,7 +35,7 @@ pub fn reset_session() {
     SERVO_MIN_US.store(u32::MAX, Ordering::Relaxed);
     SERVO_MAX_US.store(0, Ordering::Relaxed);
     INT_TIMEOUTS.store(0, Ordering::Relaxed);
-    MAX_LOOP_US.store(0, Ordering::Relaxed);
+    IMU_LATE_READS.store(0, Ordering::Relaxed);
     MAX_COMPUTE_US.store(0, Ordering::Relaxed);
     MAX_DYN_US.store(0, Ordering::Relaxed);
     SESSION_START_US.store(now_us(), Ordering::Relaxed);
@@ -86,7 +86,7 @@ pub fn dump_session() {
     );
 
     defmt::info!(
-        "[DIAG] dur={}ms | rc={}Hz gapMax={}ms bad={} backlogMax={}B | rxLoss={} rxMaxLoss={}ms rxLossTot={}ms | servo={}-{}us | att={}Hz late={} | rate={}Hz load={}% compAvg={}us | inAgeMax={}ms spAgeMax={}ms | loopMax={}us compMax={}us dynMax={}us intTo={}",
+        "[DIAG] dur={}ms | rc={}Hz gapMax={}ms bad={} backlogMax={}B | rxLoss={} rxMaxLoss={}ms rxLossTot={}ms | servo={}-{}us | att={}Hz late={} | rate={}Hz load={}% compAvg={}us | inAgeMax={}ms spAgeMax={}ms | compMax={}us dynMax={}us intTo={} lateReads={}",
         dur_ms,
         rc_hz as u32,
         RC_MAX_GAP_US.load(Ordering::Relaxed) / 1000,
@@ -104,9 +104,9 @@ pub fn dump_session() {
         comp_avg,
         MAX_INPUT_AGE_US.load(Ordering::Relaxed) / 1000,
         MAX_SP_AGE_US.load(Ordering::Relaxed) / 1000,
-        MAX_LOOP_US.load(Ordering::Relaxed),
         MAX_COMPUTE_US.load(Ordering::Relaxed),
         MAX_DYN_US.load(Ordering::Relaxed),
         INT_TIMEOUTS.load(Ordering::Relaxed),
+        IMU_LATE_READS.load(Ordering::Relaxed),
     );
 }

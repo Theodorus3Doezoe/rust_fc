@@ -2,7 +2,7 @@ use core::sync::atomic::Ordering;
 use embassy_time::{Duration, Instant, Timer};
 
 use crate::state::SYSTEM;
-use crate::sync::{IMU_TICKS, INT_TIMEOUTS, MAX_COMPUTE_US, MAX_DYN_US, MAX_LOOP_US};
+use crate::sync::{IMU_LATE_READS, IMU_TICKS, INT_TIMEOUTS, MAX_COMPUTE_US, MAX_DYN_US};
 
 #[embassy_executor::task]
 pub async fn safety() {
@@ -35,10 +35,10 @@ pub async fn safety() {
 
             if !SYSTEM.is_armed() {
                 defmt::info!(
-                    "rate {} Hz | int_timeouts {} | max_loop {} us | max_compute {} us | max_dyn {} us",
+                    "rate {} Hz | int_timeouts {} | late {} | max_compute {} us | max_dyn {} us",
                     hz,
                     INT_TIMEOUTS.swap(0, Ordering::Relaxed),
-                    MAX_LOOP_US.swap(0, Ordering::Relaxed),
+                    IMU_LATE_READS.swap(0, Ordering::Relaxed),
                     MAX_COMPUTE_US.swap(0, Ordering::Relaxed),
                     MAX_DYN_US.swap(0, Ordering::Relaxed),
                 );
