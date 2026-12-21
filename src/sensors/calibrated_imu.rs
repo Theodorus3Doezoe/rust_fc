@@ -1,4 +1,4 @@
-use super::{Imu, ImuBurst};
+use super::{Imu, ImuBurst, ImuError};
 use embedded_hal_async::spi::SpiDevice;
 
 use crate::types::{Rates, Vec3};
@@ -20,7 +20,7 @@ impl<I> CalibratedImu<I> {
         }
     }
 
-    pub async fn calibrate<SPI: SpiDevice>(&mut self) -> Result<(), SPI::Error>
+    pub async fn calibrate<SPI: SpiDevice>(&mut self) -> Result<(), ImuError<SPI::Error>>
     where
         I: Imu<SPI>,
     {
@@ -64,7 +64,7 @@ where
     SPI: SpiDevice,
 {
     const SAMPLE_RATE_HZ: u16 = I::SAMPLE_RATE_HZ;
-    async fn read_accel(&mut self) -> Result<Vec3, SPI::Error> {
+    async fn read_accel(&mut self) -> Result<Vec3, ImuError<SPI::Error>> {
         let accel = self.inner_imu.read_accel().await?;
         Ok(Vec3 {
             x: accel.x,
@@ -73,7 +73,7 @@ where
         })
     }
 
-    async fn read_gyro(&mut self) -> Result<Rates, SPI::Error> {
+    async fn read_gyro(&mut self) -> Result<Rates, ImuError<SPI::Error>> {
         let raw = self.inner_imu.read_gyro().await?;
         Ok(Rates {
             roll: raw.roll - self.gyro_offset.x,
@@ -82,7 +82,7 @@ where
         })
     }
 
-    async fn read_burst(&mut self) -> Result<ImuBurst, SPI::Error> {
+    async fn read_burst(&mut self) -> Result<ImuBurst, ImuError<SPI::Error>> {
         let mut burst = self.inner_imu.read_burst().await?;
         burst.gyro.roll -= self.gyro_offset.x;
         burst.gyro.pitch -= self.gyro_offset.y;

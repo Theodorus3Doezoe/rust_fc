@@ -2,7 +2,7 @@
 pub use crate::boards::*;
 pub use crate::frames::{Frame, tri_copter::TriCopterFrame, v_copter::VCopterFrame};
 use crate::sensors::lsm6dsox::Lsm6dsox;
-pub use crate::sensors::{Imu, mpu6500::Mpu6500};
+pub use crate::sensors::Imu;
 
 pub type ActiveBoard = rp2350::Rp2350Dev;
 pub type SelectedImuDriver<SPI, INT> = Lsm6dsox<SPI, INT>;
@@ -66,7 +66,8 @@ pub mod esc {
 //     pub type Concrete = crate::usb::UsbTxDriver;
 // }
 
-pub const RATE_FREQ_HZ: u16 = <imu::Raw as Imu<imu::Spi>>::SAMPLE_RATE_HZ;
+pub const NOMINAL_IMU_RATE_HZ: u16 = <imu::Raw as Imu<imu::Spi>>::SAMPLE_RATE_HZ;
+pub const TARGET_RATE_HZ: f32 = 4_000.0;
 pub const GYRO_FILTER_CUTOFF_HZ: f32 = 80.0;
 
 pub const ATTITUDE_FREQ_HZ: u16 = 200;

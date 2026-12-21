@@ -2,96 +2,53 @@ use core::sync::atomic::Ordering;
 
 use embassy_time::Instant;
 
-use crate::filters::dynamic_notch::{DynamicNotch, DynamicNotchConfig};
-use crate::filters::rpm_filter::{self, RpmFilter};
-use crate::sync::{
-    AtomicPid, IMU_ALIVE, IMU_TICKS, INPUT_TS_US, MAX_COMPUTE_US, MAX_DYN_US, MAX_INPUT_AGE_US,
-    MAX_SP_AGE_US, RATE_COMPUTE_SUM_US, RATE_SAMPLES, SERVO_MAX_US, SERVO_MIN_US, SP_TS_US, Sender,
-    TUNE_DIRTY,
-};
 use crate::{
-    config::{Frame, GYRO_FILTER_CUTOFF_HZ, Imu, MOTOR_POLE_PAIRS, RATE_FREQ_HZ, frame, imu},
+    config::{Frame, frame},
     controllers::rate_pid::RatePID,
-    filters::gyro::GyroFilter,
     frames::FrameOutput,
-    state::{FailsafeAction, SYSTEM, State, SystemErrorFlags},
-    sync::{AtomicF32, AtomicRates, ImuProducer},
+    state::{FailsafeAction, SYSTEM, State},
+    sync::{
+        AtomicF32, AtomicPid, AtomicRates, CONTROL_SAMPLE_SIGNAL, INPUT_TS_US, MAX_INPUT_AGE_US,
+        MAX_SP_AGE_US, MISSED_CONTROL_TICKS, PID_VALS, PITCH_AXIS, RATE_COMPUTE_SUM_US,
+        RATE_MAX_COMPUTE_US, RATE_SAMPLES, ROLL_AXIS, SERVO_MAX_US, SERVO_MIN_US, SP_TS_US, Sender,
+        TUNE_DIRTY, YAW_AXIS,
+    },
     types::Rates,
 };
 
-use crate::sync::{PID_VALS, PITCH_AXIS, ROLL_AXIS, YAW_AXIS};
 #[embassy_executor::task]
 pub async fn rate_task(
-    mut imu: imu::Calibrated,
     mut frame: frame::Concrete,
-    mut producer: ImuProducer,
     rate_setpoints: &'static AtomicRates,
     throttle: &'static AtomicF32,
     mut telem_tx: Sender<'static, (usize, u64)>,
-    imu_rate_hz: f32,
+    control_rate_hz: f32,
 ) {
-    let mut gyro_filter = GyroFilter::new(imu_rate_hz as f32, GYRO_FILTER_CUTOFF_HZ);
-    let rate_dt: f32 = 1.0 / imu_rate_hz as f32;
+    let rate_dt = 1.0 / control_rate_hz;
 
-    let pid_conf = AtomicPid::pid_configs();
+    let pid_conf = AtomicPid::pid_configs(control_rate_hz);
     let mut rate_pids =
         RatePID::new(pid_conf[0], pid_conf[1], pid_conf[2]).expect("Pid config invalid");
 
-    const MOTORS: usize = <frame::Concrete as Frame>::MOTOR_COUNT;
-    const SLOTS: usize = MOTORS * rpm_filter::HARMONICS;
-    let mut rpm_filter = RpmFilter::<SLOTS>::new(imu_rate_hz as f32);
-    let mut dyn_notch = DynamicNotch::new(imu_rate_hz as f32, DynamicNotchConfig::default());
-
     let mut counter = 0.0;
     let mut was_failsafe = false;
-
-    let times_a_sec = 1.0;
-    let print_after_ticks = imu_rate_hz as f32 / times_a_sec;
-    let mut first_sample = true;
+    let print_after_ticks = control_rate_hz;
+    let mut last_seq: Option<u32> = None;
     loop {
-        let burst = match imu.read_burst().await {
-            Ok(b) => {
-                if first_sample {
-                    first_sample = false;
-                    crate::sync::IMU_LATE_READS.store(0, Ordering::Relaxed);
-                }
-                IMU_ALIVE.store(true, Ordering::Relaxed);
-                IMU_TICKS.fetch_add(1, Ordering::Relaxed);
-                SYSTEM.clear_system_error(SystemErrorFlags::IMU_FAILURE);
-                b
-            }
-            Err(e) => {
-                defmt::warn!("IMU error: {:?}", defmt::Debug2Format(&e));
-                SYSTEM.add_system_error(SystemErrorFlags::IMU_FAILURE);
-                SYSTEM.set_state(State::Failsafe);
-                return;
-            }
-        };
+        let sample = CONTROL_SAMPLE_SIGNAL.wait().await;
 
+        if let Some(last) = last_seq {
+            let delta = sample.seq.wrapping_sub(last);
+            if delta > 1 {
+                MISSED_CONTROL_TICKS.fetch_add(delta - 1, Ordering::Relaxed);
+            }
+        }
+        last_seq = Some(sample.seq);
+
+        let gyro = sample.gyro;
+
+        #[cfg(not(feature = "quiet-logs"))]
         let start = Instant::now();
-
-        let _ = producer.enqueue(burst);
-
-        let esc_telemetry = frame.read_telemetry();
-        let hz: [Option<f32>; MOTORS] = core::array::from_fn(|i| {
-            esc_telemetry
-                .get(i)
-                .and_then(|opt| *opt)
-                .map(|t| t.erpm as f32 / 60.0 / MOTOR_POLE_PAIRS)
-        });
-
-        rpm_filter.update(&hz);
-
-        // RPM first (motor noise), then the dynamic notch (frame resonance),
-        // and the low-pass last. Analysing before the 80 Hz low-pass lets the
-        // notch see resonances it would otherwise be blind to.
-        let filtered_gyro = rpm_filter.apply(burst.gyro);
-        let dyn_start = Instant::now();
-        let filtered_gyro = dyn_notch.process(filtered_gyro);
-        MAX_DYN_US.fetch_max(dyn_start.elapsed().as_micros() as u32, Ordering::Relaxed);
-        let filtered_gyro = gyro_filter.apply(filtered_gyro);
-
-        let mut telemetry: Option<(Rates, Rates, FrameOutput)> = None;
 
         if TUNE_DIRTY.load(Ordering::Relaxed) {
             TUNE_DIRTY.swap(false, Ordering::Acquire);
@@ -101,10 +58,6 @@ pub async fn rate_task(
                 PID_VALS[YAW_AXIS].get(),
             ];
             rate_pids.set_all(gains);
-            // Geen defmt-log hier: dit draait in de P0-rate-task. Een
-            // RTT-write met interrupts uit kan de hele control-loop
-            // bevriezen (zeker na live tuning). De TuneAck over CRSF is
-            // de bevestiging.
         }
 
         let current_state = SYSTEM.get_state();
@@ -112,20 +65,25 @@ pub async fn rate_task(
             defmt::warn!("Failsafe triggered");
         }
         was_failsafe = current_state == State::Failsafe;
+
+        let mut telemetry: Option<(Rates, Rates, FrameOutput)> = None;
+
         match current_state {
             State::Armed => {
                 let sp = rate_setpoints.get();
                 let sp_now_us = Instant::now().as_micros() as u32;
+
                 let sp_ts = SP_TS_US.load(Ordering::Relaxed);
                 if sp_ts != 0 {
                     MAX_SP_AGE_US.fetch_max(sp_now_us.wrapping_sub(sp_ts), Ordering::Relaxed);
                 }
+
                 let in_ts = INPUT_TS_US.load(Ordering::Relaxed);
                 if in_ts != 0 {
                     MAX_INPUT_AGE_US.fetch_max(sp_now_us.wrapping_sub(in_ts), Ordering::Relaxed);
                 }
 
-                let pid = rate_pids.update(sp, filtered_gyro, rate_dt);
+                let pid = rate_pids.update(sp, gyro, rate_dt);
 
                 let throttle_now = throttle.get();
                 // De frame-mixer stopt bij idle alleen de motoren; servo's
@@ -147,7 +105,7 @@ pub async fn rate_task(
             }
             State::Disarmed | State::Init => {
                 rate_pids.reset();
-                frame.stop_all();
+                let _ = frame.stop_all();
             }
             State::Failsafe => {
                 rate_pids.reset();
@@ -162,10 +120,13 @@ pub async fn rate_task(
             }
         }
 
-        let compute_us = start.elapsed().as_micros() as u32;
-        MAX_COMPUTE_US.fetch_max(compute_us, Ordering::Relaxed);
+        #[cfg(not(feature = "quiet-logs"))]
+        {
+            let compute_us = start.elapsed().as_micros() as u32;
+            RATE_MAX_COMPUTE_US.fetch_max(compute_us, Ordering::Relaxed);
+            RATE_COMPUTE_SUM_US.fetch_add(compute_us, Ordering::Relaxed);
+        }
         RATE_SAMPLES.fetch_add(1, Ordering::Relaxed);
-        RATE_COMPUTE_SUM_US.fetch_add(compute_us, Ordering::Relaxed);
 
         // 1 Hz-debug alleen ontspannen (disarmed): `defmt` blokkeert
         // interrupts en hoort niet in de armed-control-loop. De cijfers van
@@ -174,6 +135,7 @@ pub async fn rate_task(
         if counter >= print_after_ticks {
             counter = 0.0;
             if !SYSTEM.is_armed() {
+                #[cfg(not(feature = "quiet-logs"))]
                 match telemetry {
                     Some((sp, pid, out)) => {
                         defmt::info!(
@@ -185,55 +147,12 @@ pub async fn rate_task(
                         );
                     }
                     None => {
-                        defmt::info!("[RATE] state={:?} gyro={:?}", current_state, burst.gyro);
+                        defmt::info!("[RATE] state={:?} gyro={:?}", current_state, gyro);
                     }
                 }
+                #[cfg(feature = "quiet-logs")]
+                let _ = (telemetry, current_state, gyro);
             }
         }
-
-        // counter += 1.0;
-        // if counter >= print_after_ticks {
-        //     counter = 0.0;
-        //     let avg_nanos = total_duration_nanos / print_after_ticks as u64;
-        //     let avg_us = avg_nanos / 1000;
-        //     let avg_frac = (avg_nanos % 1000) / 100;
-        //     total_duration_nanos = 0;
-        //
-        //     match telemetry {
-        //         Some((sp, pid, out)) => {
-        //             defmt::info!(
-        //                 "[RATE {}.{}µs] [ARMED] Burst: {:?} | Set: {:?} | PID: {:?}",
-        //                 avg_us,
-        //                 avg_frac,
-        //                 burst,
-        //                 sp,
-        //                 pid
-        //             );
-        //             for i in 0..out.motor_count {
-        //                 defmt::info!("[ACT] M{}: {}", i, out.motors[i as usize]);
-        //             }
-        //             for i in 0..out.servo_count {
-        //                 defmt::info!("[ACT] S{}: {}µs", i, out.servo_us[i as usize]);
-        //             }
-        //             defmt::info!("[NOTCH] {:?}", hz);
-        //         }
-        //         None => {
-        //             defmt::info!(
-        //                 "[RATE {}.{}µs] [STATE: {:?}] ArmBlocks: {:?}",
-        //                 avg_us,
-        //                 avg_frac,
-        //                 SYSTEM.get_state(),
-        //                 defmt::Debug2Format(&SYSTEM.get_arm_errors())
-        //             );
-        //             defmt::info!(
-        //                 "[ESC] ML {:?} | MR {:?}",
-        //                 esc_telemetry[0],
-        //                 esc_telemetry[1]
-        //             );
-        //
-        //             defmt::info!("[NOTCH] {:?}", hz);
-        //         }
-        //     }
-        // }
     }
 }

@@ -36,8 +36,18 @@ pub fn reset_session() {
     SERVO_MAX_US.store(0, Ordering::Relaxed);
     INT_TIMEOUTS.store(0, Ordering::Relaxed);
     IMU_LATE_READS.store(0, Ordering::Relaxed);
-    MAX_COMPUTE_US.store(0, Ordering::Relaxed);
+    MISSED_CONTROL_TICKS.store(0, Ordering::Relaxed);
+    IMU_MAX_COMPUTE_US.store(0, Ordering::Relaxed);
+    IMU_COMPUTE_SUM_US.store(0, Ordering::Relaxed);
+    IMU_SAMPLES.store(0, Ordering::Relaxed);
+    RATE_MAX_COMPUTE_US.store(0, Ordering::Relaxed);
     MAX_DYN_US.store(0, Ordering::Relaxed);
+    DYN_MAX_ACCUM_US.store(0, Ordering::Relaxed);
+    DYN_MAX_POWER_US.store(0, Ordering::Relaxed);
+    DYN_MAX_PEAKS_US.store(0, Ordering::Relaxed);
+    DYN_MAX_TRACK_US.store(0, Ordering::Relaxed);
+    DYN_MAX_APPLY_US.store(0, Ordering::Relaxed);
+    DYN_COEFF_UPDATES.store(0, Ordering::Relaxed);
     SESSION_START_US.store(now_us(), Ordering::Relaxed);
 }
 
@@ -70,6 +80,15 @@ pub fn dump_session() {
         0
     };
 
+    let imu_samples = IMU_SAMPLES.load(Ordering::Relaxed);
+    let imu_compute_sum = IMU_COMPUTE_SUM_US.load(Ordering::Relaxed) as u64;
+    let imu_load_pct = (imu_compute_sum * 100) / (secs * 1000);
+    let imu_comp_avg = if imu_samples > 0 {
+        (imu_compute_sum / imu_samples as u64) as u32
+    } else {
+        0
+    };
+
     let servo_min_raw = SERVO_MIN_US.load(Ordering::Relaxed);
     let servo_min = if servo_min_raw == u32::MAX {
         0
@@ -86,7 +105,7 @@ pub fn dump_session() {
     );
 
     defmt::info!(
-        "[DIAG] dur={}ms | rc={}Hz gapMax={}ms bad={} backlogMax={}B | rxLoss={} rxMaxLoss={}ms rxLossTot={}ms | servo={}-{}us | att={}Hz late={} | rate={}Hz load={}% compAvg={}us | inAgeMax={}ms spAgeMax={}ms | compMax={}us dynMax={}us intTo={} lateReads={}",
+        "[DIAG] dur={}ms | rc={}Hz gapMax={}ms bad={} backlogMax={}B | rxLoss={} rxMaxLoss={}ms rxLossTot={}ms | servo={}-{}us | att={}Hz late={} | rate={}Hz load={}% compAvg={}us | imuLoad={}% imuCompAvg={}us imuCompMax={}us | inAgeMax={}ms spAgeMax={}ms | rateCompMax={}us dynMax={}us (acc={} pwr={} pk={} trk={} app={} upd={}) intTo={} lateReads={} missedCtrl={}",
         dur_ms,
         rc_hz as u32,
         RC_MAX_GAP_US.load(Ordering::Relaxed) / 1000,
@@ -102,11 +121,21 @@ pub fn dump_session() {
         rate_hz as u32,
         load_pct,
         comp_avg,
+        imu_load_pct,
+        imu_comp_avg,
+        IMU_MAX_COMPUTE_US.load(Ordering::Relaxed),
         MAX_INPUT_AGE_US.load(Ordering::Relaxed) / 1000,
         MAX_SP_AGE_US.load(Ordering::Relaxed) / 1000,
-        MAX_COMPUTE_US.load(Ordering::Relaxed),
+        RATE_MAX_COMPUTE_US.load(Ordering::Relaxed),
         MAX_DYN_US.load(Ordering::Relaxed),
+        DYN_MAX_ACCUM_US.load(Ordering::Relaxed),
+        DYN_MAX_POWER_US.load(Ordering::Relaxed),
+        DYN_MAX_PEAKS_US.load(Ordering::Relaxed),
+        DYN_MAX_TRACK_US.load(Ordering::Relaxed),
+        DYN_MAX_APPLY_US.load(Ordering::Relaxed),
+        DYN_COEFF_UPDATES.load(Ordering::Relaxed),
         INT_TIMEOUTS.load(Ordering::Relaxed),
         IMU_LATE_READS.load(Ordering::Relaxed),
+        MISSED_CONTROL_TICKS.load(Ordering::Relaxed),
     );
 }

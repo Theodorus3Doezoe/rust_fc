@@ -22,11 +22,46 @@
 //! will hide the resonances it is supposed to find.
 
 use biquad::{Coefficients, ToHertz, Type};
+use core::sync::atomic::Ordering;
+#[cfg(feature = "dyn-timing")]
+use embassy_time::Instant;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
 use libm::{ceilf, floorf};
 
 use super::notch::Notch;
 use super::sdft::{BINS as SDFT_BINS, SdftBank, WINDOW as SDFT_WINDOW};
+use crate::sync::{
+    DYN_COEFF_UPDATES, DYN_RESPONSE_READY,
+};
+#[cfg(feature = "dyn-timing")]
+use crate::sync::{
+    DYN_MAX_ACCUM_US, DYN_MAX_APPLY_US, DYN_MAX_PEAKS_US, DYN_MAX_POWER_US, DYN_MAX_TRACK_US,
+};
 use crate::types::Rates;
+
+/// Request for the low-priority worker to compute new notch coefficients.
+#[derive(Clone, Copy)]
+pub struct NotchRequest {
+    pub axis: u8,
+    pub slot: u8,
+    pub f: f32,
+    pub fs: f32,
+    pub q: f32,
+}
+
+/// Prepared coefficients from the worker; `None` clears a pending request.
+#[derive(Clone, Copy)]
+pub struct NotchResponse {
+    pub axis: u8,
+    pub slot: u8,
+    pub f: f32,
+    pub coeffs: Option<Coefficients<f32>>,
+}
+
+pub static DYN_NOTCH_REQUESTS: Channel<CriticalSectionRawMutex, NotchRequest, 8> = Channel::new();
+pub static DYN_NOTCH_RESPONSES: Channel<CriticalSectionRawMutex, NotchResponse, 8> =
+    Channel::new();
 
 /// Target analysis rate. 8 kHz / 6 = 1333 Hz, so a bin is ~18.5 Hz.
 const TARGET_ANALYSIS_HZ: f32 = 1333.0;
@@ -112,6 +147,8 @@ pub struct DynamicNotch {
     sep: usize,
     notches: [[Notch; DYN_NOTCH_COUNT_MAX]; 3],
     center_hz: [[f32; DYN_NOTCH_COUNT_MAX]; 3],
+    /// Per notch: true while the worker is calculating new coefficients.
+    pending: [[bool; DYN_NOTCH_COUNT_MAX]; 3],
 }
 
 impl DynamicNotch {
@@ -156,6 +193,7 @@ impl DynamicNotch {
                 core::array::from_fn(|_| Notch::from_coeffs(coeffs))
             }),
             center_hz: [[park; DYN_NOTCH_COUNT_MAX]; 3],
+            pending: [[false; DYN_NOTCH_COUNT_MAX]; 3],
         }
     }
 
@@ -164,15 +202,31 @@ impl DynamicNotch {
     /// The analysis runs on the input, before the notches, so it keeps seeing
     /// the resonances it is trying to remove.
     pub fn process(&mut self, gyro: Rates) -> Rates {
+        self.apply_ready_coeffs();
+
+        #[cfg(feature = "dyn-timing")]
+        let accum_start = Instant::now();
         self.accumulate([gyro.roll, gyro.pitch, gyro.yaw]);
+        #[cfg(feature = "dyn-timing")]
+        DYN_MAX_ACCUM_US.fetch_max(
+            accum_start.elapsed().as_micros() as u32,
+            Ordering::Relaxed,
+        );
         self.analysis_step();
 
+        #[cfg(feature = "dyn-timing")]
+        let apply_start = Instant::now();
         let mut out = gyro;
         for slot in 0..self.cfg.count {
             out.roll = self.notches[0][slot].apply(out.roll);
             out.pitch = self.notches[1][slot].apply(out.pitch);
             out.yaw = self.notches[2][slot].apply(out.yaw);
         }
+        #[cfg(feature = "dyn-timing")]
+        DYN_MAX_APPLY_US.fetch_max(
+            apply_start.elapsed().as_micros() as u32,
+            Ordering::Relaxed,
+        );
         out
     }
 
@@ -181,6 +235,27 @@ impl DynamicNotch {
     #[allow(dead_code)]
     pub fn center_frequencies(&self) -> [[f32; DYN_NOTCH_COUNT_MAX]; 3] {
         self.center_hz
+    }
+
+    /// Apply coefficients prepared by the low-priority worker task.
+    fn apply_ready_coeffs(&mut self) {
+        if !DYN_RESPONSE_READY.load(Ordering::Acquire) {
+            return;
+        }
+        while let Ok(resp) = DYN_NOTCH_RESPONSES.try_receive() {
+            let axis = resp.axis as usize;
+            let slot = resp.slot as usize;
+            if axis >= 3 || slot >= self.cfg.count {
+                continue;
+            }
+            if let Some(coeffs) = resp.coeffs {
+                self.notches[axis][slot].set_coeffs(coeffs);
+                self.center_hz[axis][slot] = resp.f;
+                DYN_COEFF_UPDATES.fetch_add(1, Ordering::Relaxed);
+            }
+            self.pending[axis][slot] = false;
+        }
+        DYN_RESPONSE_READY.store(false, Ordering::Release);
     }
 
     /// Average `decim` gyro samples into one analysis sample, push it through
@@ -242,6 +317,8 @@ impl DynamicNotch {
             }
 
             AnalysisState::Power => {
+                #[cfg(feature = "dyn-timing")]
+                let start = Instant::now();
                 let axis = self.analysis_axis;
                 self.power = self.sdft.channel(axis).powers();
 
@@ -265,9 +342,16 @@ impl DynamicNotch {
                 self.threshold = mean * cfg.peak_ratio;
                 self.chosen_n = 0;
                 self.analysis_state = AnalysisState::Peaks;
+                #[cfg(feature = "dyn-timing")]
+                DYN_MAX_POWER_US.fetch_max(
+                    start.elapsed().as_micros() as u32,
+                    Ordering::Relaxed,
+                );
             }
 
             AnalysisState::Peaks => {
+                #[cfg(feature = "dyn-timing")]
+                let start = Instant::now();
                 let axis = self.analysis_axis;
                 let spec = self.avg_power[axis];
                 let mut chosen_n = 0usize;
@@ -318,9 +402,16 @@ impl DynamicNotch {
                 self.chosen_n = chosen_n;
                 self.track_slot = 0;
                 self.analysis_state = AnalysisState::Track;
+                #[cfg(feature = "dyn-timing")]
+                DYN_MAX_PEAKS_US.fetch_max(
+                    start.elapsed().as_micros() as u32,
+                    Ordering::Relaxed,
+                );
             }
 
             AnalysisState::Track => {
+                #[cfg(feature = "dyn-timing")]
+                let start = Instant::now();
                 let axis = self.analysis_axis;
                 let bin_hz = self.fs_analysis / SDFT_WINDOW as f32;
 
@@ -337,6 +428,11 @@ impl DynamicNotch {
                     self.analysis_axis = (self.analysis_axis + 1) % 3;
                     self.analysis_state = AnalysisState::Idle;
                 }
+                #[cfg(feature = "dyn-timing")]
+                DYN_MAX_TRACK_US.fetch_max(
+                    start.elapsed().as_micros() as u32,
+                    Ordering::Relaxed,
+                );
             }
         }
     }
@@ -356,12 +452,19 @@ impl DynamicNotch {
         if delta / old.max(1.0) * 100.0 <= cfg.update_percent {
             return;
         }
+        if self.pending[axis][slot] {
+            return;
+        }
 
-        if let Ok(coeffs) =
-            Coefficients::<f32>::from_params(Type::Notch, self.fs.hz(), f.hz(), cfg.q)
-        {
-            self.notches[axis][slot].set_coeffs(coeffs);
-            self.center_hz[axis][slot] = f;
+        let request = NotchRequest {
+            axis: axis as u8,
+            slot: slot as u8,
+            f,
+            fs: self.fs,
+            q: cfg.q,
+        };
+        if DYN_NOTCH_REQUESTS.try_send(request).is_ok() {
+            self.pending[axis][slot] = true;
         }
     }
 }

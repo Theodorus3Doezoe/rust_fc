@@ -7,7 +7,7 @@ use embassy_time::{Duration, Timer, with_timeout};
 use embedded_hal_async::digital::Wait;
 use embedded_hal_async::spi::SpiDevice;
 
-use super::Imu;
+use super::{Imu, ImuError};
 use crate::types::{ImuBurst, Rates, Vec3};
 
 const SPI_FREQ_HZ: u32 = 10_000_000;
@@ -163,30 +163,36 @@ where
 {
     const SAMPLE_RATE_HZ: u16 = 6_667;
 
-    async fn read_gyro(&mut self) -> Result<Rates, SPI::Error> {
+    async fn read_gyro(&mut self) -> Result<Rates, ImuError<SPI::Error>> {
         Ok(self.read_burst().await?.gyro)
     }
 
-    async fn read_accel(&mut self) -> Result<Vec3, SPI::Error> {
+    async fn read_accel(&mut self) -> Result<Vec3, ImuError<SPI::Error>> {
         Ok(self.read_burst().await?.accel)
     }
 
-    async fn read_burst(&mut self) -> Result<ImuBurst, SPI::Error> {
+    async fn read_burst(&mut self) -> Result<ImuBurst, ImuError<SPI::Error>> {
         if self.int1.is_high().unwrap_or(false) {
             crate::sync::IMU_LATE_READS.fetch_add(1, Ordering::Relaxed);
         } else if with_timeout(Duration::from_micros(500), self.int1.wait_for_high())
             .await
             .is_err()
         {
-            crate::sync::INT_TIMEOUTS.fetch_add(1, Ordering::Relaxed);
+            return Err(ImuError::Timeout);
         }
 
         let mut status = [STATUS_REG | READ_BIT, 0x00];
-        self.spi.transfer_in_place(&mut status).await?;
+        self.spi
+            .transfer_in_place(&mut status)
+            .await
+            .map_err(ImuError::Spi)?;
 
         let mut buf = [0u8; 13];
         buf[0] = OUTX_L_G | READ_BIT;
-        self.spi.transfer_in_place(&mut buf).await?;
+        self.spi
+            .transfer_in_place(&mut buf)
+            .await
+            .map_err(ImuError::Spi)?;
 
         Ok(ImuBurst {
             gyro: Rates {

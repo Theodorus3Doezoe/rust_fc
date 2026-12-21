@@ -1,8 +1,11 @@
-use super::Imu;
+use super::{Imu, ImuError};
 use embassy_time::{self, Instant};
 use embedded_hal_async::spi::SpiDevice;
 
-pub async fn measure_sample_rate_hz<SPI, I>(imu: &mut I, samples: u32) -> Result<f32, SPI::Error>
+pub async fn measure_sample_rate_hz<SPI, I>(
+    imu: &mut I,
+    samples: u32,
+) -> Result<f32, ImuError<SPI::Error>>
 where
     SPI: SpiDevice,
     I: Imu<SPI>,

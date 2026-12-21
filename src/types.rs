@@ -17,3 +17,9 @@ pub struct ImuBurst {
     pub accel: Vec3,
     pub gyro: Rates,
 }
+
+#[derive(Debug, Clone, Copy, defmt::Format, Default)]
+pub struct ControlSample {
+    pub gyro: Rates,
+    pub seq: u32,
+}

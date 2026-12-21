@@ -106,6 +106,7 @@ pub async fn attitude_task(
         // dit de referentie waar de craft naartoe regelt.
         if !armed && last_att_log.elapsed() >= Duration::from_secs(1) {
             last_att_log = Instant::now();
+            #[cfg(not(feature = "quiet-logs"))]
             defmt::info!(
                 "[ATT] roll={} pitch={} yaw={}",
                 roll.to_degrees(),

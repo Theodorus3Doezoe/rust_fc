@@ -21,6 +21,8 @@ pub struct Platform {
     pub aux_spawner: SendSpawner,
     pub rx_spawner: SendSpawner,
     pub imu_rate_hz: f32,
+    pub control_divisor: u32,
+    pub control_rate_hz: f32,
 }
 
 impl Platform {
@@ -33,7 +35,7 @@ impl Platform {
             .await
             .expect("Error: IMU failed to initialize");
 
-        let nominal = crate::config::RATE_FREQ_HZ as f32;
+        let nominal = crate::config::NOMINAL_IMU_RATE_HZ as f32;
         let imu_rate_hz = match sample_rate::measure_sample_rate_hz(&mut raw_imu, 1000).await {
             Ok(hz) if hz >= nominal * 0.5 && hz <= nominal * 1.5 => hz,
             Ok(hz) => {
@@ -45,6 +47,14 @@ impl Platform {
                 nominal
             }
         };
+
+        let control_divisor = libm::roundf(imu_rate_hz / TARGET_RATE_HZ).max(1.0) as u32;
+        let control_rate_hz = imu_rate_hz / control_divisor as f32;
+        defmt::info!(
+            "IMU control rate: {} Hz (divisor {})",
+            control_rate_hz,
+            control_divisor
+        );
 
         let mut imu = imu::Calibrated::new(raw_imu);
         SYSTEM.add_arm_error(ArmBlockFlags::CALIBRATING);
@@ -91,6 +101,8 @@ impl Platform {
             aux_spawner,
             rx_spawner,
             imu_rate_hz,
+            control_divisor,
+            control_rate_hz,
         }
     }
 }

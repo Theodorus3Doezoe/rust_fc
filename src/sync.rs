@@ -1,11 +1,8 @@
 //types for Imu queue
 use crate::{
-    config::{
-        RATE_FREQ_HZ,
-        pid::{self, I_LIMIT, PidGains},
-    },
+    config::pid::{self, I_LIMIT, PidGains},
     controllers::pid_controller::PidConfig,
-    types::{ImuBurst, Rates},
+    types::{ControlSample, ImuBurst, Rates},
 };
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use embassy_sync::signal::Signal;
@@ -17,16 +14,34 @@ use heapless::spsc::{Consumer, Producer, Queue};
 
 pub static PING_SIGNAL: Signal<CriticalSectionRawMutex, (usize, [u8; 8])> = Signal::new();
 
+pub static CONTROL_SAMPLE_SIGNAL: Signal<CriticalSectionRawMutex, ControlSample> = Signal::new();
+pub static MISSED_CONTROL_TICKS: AtomicU32 = AtomicU32::new(0);
 pub static IMU_ALIVE: AtomicBool = AtomicBool::new(false);
 /// Aantal keren dat de rate-task een IMU-burst heeft afgerond (diagnose).
 pub static IMU_TICKS: AtomicU32 = AtomicU32::new(0);
 /// Hoe vaak de 500 µs INT-watchdog afliep.
 pub static INT_TIMEOUTS: AtomicU32 = AtomicU32::new(0);
 pub static IMU_LATE_READS: AtomicU32 = AtomicU32::new(0);
-/// Maximale compute-tijd (na de IMU-read) in µs, per meetinterval.
-pub static MAX_COMPUTE_US: AtomicU32 = AtomicU32::new(0);
+/// Maximale compute-tijd van de IMU-taak (filters + queue/signal, na de read) in µs.
+pub static IMU_MAX_COMPUTE_US: AtomicU32 = AtomicU32::new(0);
+/// Som van de compute-tijd van de IMU-taak (µs), voor de gemiddelde belasting.
+pub static IMU_COMPUTE_SUM_US: AtomicU32 = AtomicU32::new(0);
+/// Aantal verwerkte IMU-samples in deze sessie (voor IMU_COMPUTE_SUM_US).
+pub static IMU_SAMPLES: AtomicU32 = AtomicU32::new(0);
+/// Maximale compute-tijd van de rate-taak (PID/mixer/DShot) in µs, per meetinterval.
+pub static RATE_MAX_COMPUTE_US: AtomicU32 = AtomicU32::new(0);
 /// Maximale tijd van `dyn_notch.process` in µs, per meetinterval.
 pub static MAX_DYN_US: AtomicU32 = AtomicU32::new(0);
+/// Onderdelen van `dyn_notch.process` (max in µs per meetinterval).
+pub static DYN_MAX_ACCUM_US: AtomicU32 = AtomicU32::new(0);
+pub static DYN_MAX_POWER_US: AtomicU32 = AtomicU32::new(0);
+pub static DYN_MAX_PEAKS_US: AtomicU32 = AtomicU32::new(0);
+pub static DYN_MAX_TRACK_US: AtomicU32 = AtomicU32::new(0);
+pub static DYN_MAX_APPLY_US: AtomicU32 = AtomicU32::new(0);
+/// Aantal echte notch-coefficient-updates.
+pub static DYN_COEFF_UPDATES: AtomicU32 = AtomicU32::new(0);
+/// Snelle check of de worker een response klaar heeft (voorkomt channel-lock per sample).
+pub static DYN_RESPONSE_READY: AtomicBool = AtomicBool::new(false);
 
 // --- Latency-diagnose (per arm-sessie) -------------------------------------
 /// Aantal rate-loops in deze sessie.
@@ -161,7 +176,7 @@ impl AtomicPid {
         }
     }
 
-    pub fn pid_configs() -> [PidConfig; 3] {
+    pub fn pid_configs(dterm_sample_rate: f32) -> [PidConfig; 3] {
         let gains = [
             PID_VALS[ROLL_AXIS].get(),
             PID_VALS[PITCH_AXIS].get(),
@@ -174,7 +189,7 @@ impl AtomicPid {
             i_limit: I_LIMIT,
             dterm_cutoff_lpf1_hz: FILTER_CUTOFFS[LPF1_CUTOFF].get(),
             dterm_cutoff_lpf2_hz: FILTER_CUTOFFS[LPF2_CUTOFF].get(),
-            dterm_sample_rate: RATE_FREQ_HZ as f32,
+            dterm_sample_rate,
         })
     }
 }

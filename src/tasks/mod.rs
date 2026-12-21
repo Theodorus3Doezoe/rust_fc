@@ -1,6 +1,7 @@
 pub mod attitude;
 pub mod esc_telemetry;
 pub mod imu;
+pub mod notch_worker;
 pub mod rate;
 pub mod rx;
 pub mod safety_task;
