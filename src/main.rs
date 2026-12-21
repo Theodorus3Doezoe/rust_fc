@@ -23,7 +23,9 @@ use embassy_executor::Spawner;
 
 use crate::{
     state::{SYSTEM, State},
-    tasks::{imu::imu_task, rate::rate_task, safety_task::safety},
+    tasks::{
+        imu::imu_task, notch_worker::notch_worker_task, rate::rate_task, safety_task::safety,
+    },
 };
 
 #[embassy_executor::main]
@@ -36,4 +38,5 @@ async fn main(spawner: Spawner) {
         .rate_spawner
         .spawn(imu_task(platform.imu, platform.imu_rate_hz, platform.control_divisor).unwrap());
     platform.aux_spawner.spawn(rate_task().unwrap());
+    spawner.spawn(notch_worker_task().unwrap());
 }

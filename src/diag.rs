@@ -50,6 +50,7 @@ pub fn reset_session() {
     DYN_MAX_APPLY_US.store(0, Ordering::Relaxed);
     DYN_POWER_RUNS.store(0, Ordering::Relaxed);
     DYN_PEAKS_RUNS.store(0, Ordering::Relaxed);
+    DYN_REQUESTS_SENT.store(0, Ordering::Relaxed);
     DYN_COEFF_UPDATES.store(0, Ordering::Relaxed);
     SESSION_START_US.store(now_us(), Ordering::Relaxed);
 }

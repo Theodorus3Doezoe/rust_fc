@@ -42,6 +42,8 @@ pub static DYN_MAX_APPLY_US: AtomicU32 = AtomicU32::new(0);
 /// Hoe vaak de Power- en Peaks-fases draaien.
 pub static DYN_POWER_RUNS: AtomicU32 = AtomicU32::new(0);
 pub static DYN_PEAKS_RUNS: AtomicU32 = AtomicU32::new(0);
+/// Aantal verstuurde notch-requests naar de worker.
+pub static DYN_REQUESTS_SENT: AtomicU32 = AtomicU32::new(0);
 /// Aantal echte notch-coefficient-updates.
 pub static DYN_COEFF_UPDATES: AtomicU32 = AtomicU32::new(0);
 /// Snelle check of de worker een response klaar heeft (voorkomt channel-lock per sample).

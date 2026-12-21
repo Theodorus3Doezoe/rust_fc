@@ -5,7 +5,8 @@ use crate::state::SYSTEM;
 use crate::sync::{
     DYN_COEFF_UPDATES, DYN_MAX_ACCUM_US, DYN_MAX_ANALYSIS_US, DYN_MAX_APPLY_US,
     DYN_MAX_PEAKS_US, DYN_MAX_POWER_US, DYN_MAX_TRACK_US, DYN_PEAKS_RUNS, DYN_POWER_RUNS,
-    IMU_COMPUTE_SUM_US, IMU_LATE_READS, IMU_MAX_COMPUTE_US, IMU_TICKS, INT_TIMEOUTS,
+    DYN_REQUESTS_SENT, IMU_COMPUTE_SUM_US, IMU_LATE_READS, IMU_MAX_COMPUTE_US, IMU_TICKS,
+    INT_TIMEOUTS,
     MAX_DYN_US, MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US, RATE_MAX_COMPUTE_US, RATE_SAMPLES,
 };
 
@@ -88,7 +89,7 @@ pub async fn safety() {
 
             if !SYSTEM.is_armed() {
                 defmt::info!(
-                    "rate {} Hz | int_timeouts {} | late {} | missed {} | imu_comp {} us (avg {}) | rate_comp {} us (avg {}) | max_dyn {} us | dyn acc {} anl {} pwr {} pk {} trk {} app {} us | pwrN {} pkN {} | upd {}",
+                    "rate {} Hz | int_timeouts {} | late {} | missed {} | imu_comp {} us (avg {}) | rate_comp {} us (avg {}) | max_dyn {} us | dyn acc {} anl {} pwr {} pk {} trk {} app {} us | pwrN {} pkN {} | reqN {} | upd {}",
                     hz,
                     INT_TIMEOUTS.swap(0, Ordering::Relaxed),
                     IMU_LATE_READS.swap(0, Ordering::Relaxed),
@@ -106,6 +107,7 @@ pub async fn safety() {
                     DYN_MAX_APPLY_US.swap(0, Ordering::Relaxed),
                     DYN_POWER_RUNS.swap(0, Ordering::Relaxed),
                     DYN_PEAKS_RUNS.swap(0, Ordering::Relaxed),
+                    DYN_REQUESTS_SENT.swap(0, Ordering::Relaxed),
                     DYN_COEFF_UPDATES.swap(0, Ordering::Relaxed),
                 );
                 #[cfg(feature = "quiet-logs")]

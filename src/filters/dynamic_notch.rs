@@ -32,7 +32,7 @@ use libm::{ceilf, floorf};
 use super::notch::Notch;
 use super::sdft::{BINS as SDFT_BINS, SdftBank, WINDOW as SDFT_WINDOW};
 use crate::sync::{
-    DYN_COEFF_UPDATES, DYN_PEAKS_RUNS, DYN_POWER_RUNS, DYN_RESPONSE_READY,
+    DYN_COEFF_UPDATES, DYN_PEAKS_RUNS, DYN_POWER_RUNS, DYN_REQUESTS_SENT, DYN_RESPONSE_READY,
 };
 #[cfg(feature = "dyn-timing")]
 use crate::sync::{
@@ -218,7 +218,9 @@ impl DynamicNotch {
     #[inline(never)]
     #[unsafe(link_section = ".data")]
     pub fn process(&mut self, gyro: Rates) -> Rates {
-        // Worker is disabled for now, so skip the per-sample response check.
+        if DYN_RESPONSE_READY.load(Ordering::Acquire) {
+            self.apply_ready_coeffs();
+        }
 
         #[cfg(feature = "dyn-timing")]
         let t0 = DWT::cycle_count();
@@ -305,6 +307,7 @@ impl DynamicNotch {
 
     /// Apply coefficients prepared by the low-priority worker task.
     #[inline(never)]
+    #[unsafe(link_section = ".data")]
     fn apply_ready_coeffs(&mut self) {
         if !DYN_RESPONSE_READY.load(Ordering::Acquire) {
             return;
@@ -587,6 +590,7 @@ impl DynamicNotch {
             q: cfg.q,
         };
         if DYN_NOTCH_REQUESTS.try_send(request).is_ok() {
+            DYN_REQUESTS_SENT.fetch_add(1, Ordering::Relaxed);
             self.pending[axis][slot] = true;
         }
     }
