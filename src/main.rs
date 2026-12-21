@@ -21,16 +21,19 @@ mod types;
 
 use embassy_executor::Spawner;
 
+use heapless::spsc::Queue;
+use static_cell::StaticCell;
+
 use crate::{
     state::{SYSTEM, State},
-    sync::{AtomicF32, AtomicRates},
+    sync::{AtomicF32, AtomicRates, ImuQueue},
     tasks::{
-        imu::imu_task, notch_worker::notch_worker_task, rate::rate_task, rx::receiver_task,
-        safety_task::safety,
+        attitude::attitude_task, imu::imu_task, notch_worker::notch_worker_task, rate::rate_task,
+        rx::receiver_task, safety_task::safety,
     },
 };
 
-// Setpoints komen later van attitude (stap 2b); throttle/pilot input komen van de receiver.
+static IMU_QUEUE: StaticCell<ImuQueue> = StaticCell::new();
 static THROTTLE: AtomicF32 = AtomicF32::new(0.0);
 static PILOT_INPUT: AtomicRates = AtomicRates::new();
 static RATE_SETPOINTS: AtomicRates = AtomicRates::new();
@@ -40,13 +43,24 @@ async fn main(spawner: Spawner) {
     let platform = platform::Platform::init().await;
     SYSTEM.set_state(State::Disarmed);
 
+    let queue = IMU_QUEUE.init(Queue::new());
+    let (imu_producer, imu_consumer) = queue.split();
+
     spawner.spawn(safety().unwrap());
-    platform
-        .rate_spawner
-        .spawn(imu_task(platform.imu, platform.imu_rate_hz, platform.control_divisor).unwrap());
+    platform.rate_spawner.spawn(
+        imu_task(
+            platform.imu,
+            platform.imu_rate_hz,
+            imu_producer,
+            platform.control_divisor,
+        )
+        .unwrap(),
+    );
     platform.rx_spawner.spawn(
         receiver_task(platform.rx, &THROTTLE, &PILOT_INPUT).unwrap(),
     );
+    // Rate-loop op P2 (aux), onder de P0 imu-taak en P1 drivers. De timer is
+    // op P3 gezet zodat embassy-time de rate-loop niet meer preempt.
     platform.aux_spawner.spawn(
         rate_task(
             platform.frame,
@@ -56,5 +70,8 @@ async fn main(spawner: Spawner) {
         )
         .unwrap(),
     );
+    // Attitude draait op de thread-executor, dus onder de rate-loop (P2) en
+    // receiver (P1), zodat een dure VQF-update de rate-loop nooit blokkeert.
+    spawner.spawn(attitude_task(imu_consumer, &PILOT_INPUT, &RATE_SETPOINTS).unwrap());
     spawner.spawn(notch_worker_task().unwrap());
 }

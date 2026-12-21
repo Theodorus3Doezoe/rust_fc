@@ -90,7 +90,8 @@ pub static SERVO_MAX_US: AtomicU32 = AtomicU32::new(0);
 /// Starttijd (µs) van de huidige arm-sessie.
 pub static SESSION_START_US: AtomicU32 = AtomicU32::new(0);
 // queue for imu data
-pub const IMU_QUEUE_CAPACITY: usize = 16;
+// ~18 ms buffer at 6803 Hz; attitude (200 Hz) drains ~34 samples per tick.
+pub const IMU_QUEUE_CAPACITY: usize = 128;
 pub type ImuQueue = Queue<ImuBurst, IMU_QUEUE_CAPACITY>;
 pub type ImuProducer = Producer<'static, ImuBurst>;
 pub type ImuConsumer = Consumer<'static, ImuBurst>;

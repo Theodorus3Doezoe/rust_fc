@@ -12,14 +12,19 @@ use crate::{
     state::{SYSTEM, State, SystemErrorFlags},
     sync::{
         CONTROL_SAMPLE_SIGNAL, IMU_ALIVE, IMU_COMPUTE_SUM_US, IMU_MAX_COMPUTE_US, IMU_SAMPLES,
-        IMU_TICKS,
+        IMU_TICKS, ImuProducer,
     },
     types::ControlSample,
 };
 
 /// Baseline + gyro-LPF: IMU lezen, LPF toepassen en elke `divisor`-de sample doorgeven.
 #[embassy_executor::task]
-pub async fn imu_task(mut imu: imu::Calibrated, imu_rate_hz: f32, divisor: u32) {
+pub async fn imu_task(
+    mut imu: imu::Calibrated,
+    imu_rate_hz: f32,
+    mut producer: ImuProducer,
+    divisor: u32,
+) {
     let mut gyro_filter = GyroFilter::new(imu_rate_hz, GYRO_FILTER_CUTOFF_HZ);
     const MOTORS: usize = <frame::Concrete as Frame>::MOTOR_COUNT;
     const SLOTS: usize = MOTORS * rpm_filter::HARMONICS;
@@ -65,6 +70,7 @@ pub async fn imu_task(mut imu: imu::Calibrated, imu_rate_hz: f32, divisor: u32) 
         let filtered_gyro = rpm_filter.apply(burst.gyro);
         let filtered_gyro = dyn_notch.process(filtered_gyro);
         let filtered_gyro = gyro_filter.apply(filtered_gyro);
+        let _ = producer.enqueue(burst);
 
         counter += 1;
         if counter >= divisor {
