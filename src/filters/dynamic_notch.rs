@@ -439,23 +439,25 @@ impl DynamicNotch {
         let start = DWT::cycle_count();
         DYN_POWER_RUNS.fetch_add(1, Ordering::Relaxed);
         let axis = self.analysis_axis;
-        self.power = self.sdft.channel(axis).powers();
+        self.sdft.channel(axis).powers_into(&mut self.power);
 
         if self.avg_valid[axis] {
             let a = cfg.power_smoothing;
             for k in 0..SDFT_BINS {
-                self.avg_power[axis][k] +=
-                    a * (self.power[k] - self.avg_power[axis][k]);
+                let p = self.power[k];
+                let avg = &mut self.avg_power[axis][k];
+                *avg += a * (p - *avg);
             }
         } else {
-            self.avg_power[axis] = self.power;
+            for k in 0..SDFT_BINS {
+                self.avg_power[axis][k] = self.power[k];
+            }
             self.avg_valid[axis] = true;
         }
 
-        let spec = self.avg_power[axis];
         let mut mean = 0.0;
         for k in self.k_min..=self.k_max {
-            mean += spec[k];
+            mean += self.avg_power[axis][k];
         }
         mean /= (self.k_max - self.k_min + 1) as f32;
         self.threshold = mean * cfg.peak_ratio;
@@ -476,7 +478,6 @@ impl DynamicNotch {
         let start = DWT::cycle_count();
         DYN_PEAKS_RUNS.fetch_add(1, Ordering::Relaxed);
         let axis = self.analysis_axis;
-        let spec = self.avg_power[axis];
         let mut chosen_n = 0usize;
 
         while chosen_n < cfg.count {
@@ -485,11 +486,13 @@ impl DynamicNotch {
             let mut found = false;
 
             for k in self.k_min..=self.k_max {
-                let p = spec[k];
+                let p = self.avg_power[axis][k];
                 if p <= best_p {
                     continue;
                 }
-                if !(p > spec[k - 1] && p >= spec[k + 1]) {
+                if !(p > self.avg_power[axis][k - 1]
+                    && p >= self.avg_power[axis][k + 1])
+                {
                     continue;
                 }
 

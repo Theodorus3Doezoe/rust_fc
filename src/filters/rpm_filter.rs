@@ -28,6 +28,8 @@ impl<const SLOTS: usize> RpmFilter<SLOTS> {
         }
     }
 
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
     pub fn update(&mut self, freqs: &[Option<f32>]) {
         let slot = self.next % SLOTS;
         self.next = self.next.wrapping_add(1);
@@ -54,6 +56,8 @@ impl<const SLOTS: usize> RpmFilter<SLOTS> {
         self.f0[slot] = f;
     }
 
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
     pub fn apply(&mut self, gyro: Rates) -> Rates {
         let mut out = gyro;
         for n in &mut self.notches[0] {

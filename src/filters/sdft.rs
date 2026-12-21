@@ -105,9 +105,12 @@ impl Sdft {
         re * re + im * im
     }
 
-    /// Power of every bin.
-    pub fn powers(&self) -> [f32; BINS] {
-        core::array::from_fn(|k| self.power(k))
+    /// Power of every bin, written directly into `out` to avoid a temporary
+    /// array copy (and a flash memcpy call in the hot path).
+    pub fn powers_into(&self, out: &mut [f32; BINS]) {
+        for k in 0..BINS {
+            out[k] = self.power(k);
+        }
     }
 }
 

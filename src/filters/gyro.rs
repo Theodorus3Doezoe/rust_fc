@@ -25,6 +25,8 @@ impl GyroFilter {
         }
     }
 
+    #[inline(never)]
+    #[unsafe(link_section = ".data")]
     pub fn apply(&mut self, gyro: Rates) -> Rates {
         Rates {
             roll: self.roll.run(gyro.roll),
