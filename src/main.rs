@@ -56,9 +56,9 @@ async fn main(spawner: Spawner) {
         )
         .unwrap(),
     );
-    platform.rx_spawner.spawn(
-        receiver_task(platform.rx, &THROTTLE, &PILOT_INPUT).unwrap(),
-    );
+    platform
+        .rx_spawner
+        .spawn(receiver_task(platform.rx, &THROTTLE, &PILOT_INPUT).unwrap());
     // Rate-loop op P2 (aux), onder de P0 imu-taak en P1 drivers. De timer is
     // op P3 gezet zodat embassy-time de rate-loop niet meer preempt.
     platform.aux_spawner.spawn(

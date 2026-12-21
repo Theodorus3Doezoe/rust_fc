@@ -7,7 +7,8 @@ use crate::sync::{
     DYN_MAX_PEAKS_US, DYN_MAX_POWER_US, DYN_MAX_TRACK_US, DYN_PEAKS_RUNS, DYN_POWER_RUNS,
     DYN_REQUESTS_SENT, IMU_COMPUTE_SUM_US, IMU_LATE_READS, IMU_MAX_COMPUTE_US, IMU_TICKS,
     ATT_LATE, ATT_TICKS, INT_TIMEOUTS, MAX_DYN_US, MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US,
-    RATE_MAX_COMPUTE_US, RATE_SAMPLES, RC_BAD, RC_FRAMES, RX_LOSSES,
+    RATE_MAX_COMPUTE_US, RATE_SAMPLES, RC_BAD, RC_FRAMES, RX_LOSSES, VQF_COMPUTE_SUM_US,
+    VQF_MAX_US, VQF_UPDATES,
 };
 
 #[embassy_executor::task]
@@ -29,6 +30,8 @@ pub async fn safety() {
     let mut prev_imu_compute_sum = IMU_COMPUTE_SUM_US.load(Ordering::Relaxed);
     let mut prev_rate_samples = RATE_SAMPLES.load(Ordering::Relaxed);
     let mut prev_rate_compute_sum = RATE_COMPUTE_SUM_US.load(Ordering::Relaxed);
+    let mut prev_vqf_updates = VQF_UPDATES.load(Ordering::Relaxed);
+    let mut prev_vqf_compute_sum = VQF_COMPUTE_SUM_US.load(Ordering::Relaxed);
 
     loop {
         Timer::after(Duration::from_millis(20)).await;
@@ -87,9 +90,29 @@ pub async fn safety() {
                 0
             };
 
+            let vqf_updates = VQF_UPDATES.load(Ordering::Relaxed);
+            let vqf_compute_sum = VQF_COMPUTE_SUM_US.load(Ordering::Relaxed);
+            let vqf_updates_delta = if vqf_updates < prev_vqf_updates {
+                vqf_updates
+            } else {
+                vqf_updates - prev_vqf_updates
+            };
+            let vqf_sum_delta = if vqf_compute_sum < prev_vqf_compute_sum {
+                vqf_compute_sum
+            } else {
+                vqf_compute_sum - prev_vqf_compute_sum
+            };
+            prev_vqf_updates = vqf_updates;
+            prev_vqf_compute_sum = vqf_compute_sum;
+            let vqf_avg = if vqf_updates_delta > 0 {
+                vqf_sum_delta / vqf_updates_delta
+            } else {
+                0
+            };
+
             if !SYSTEM.is_armed() {
                 defmt::info!(
-                    "rate {} Hz | int_timeouts {} | late {} | missed {} | imu_comp {} us (avg {}) | rate_comp {} us (avg {}) | max_dyn {} us | dyn acc {} anl {} pwr {} pk {} trk {} app {} us | pwrN {} pkN {} | attN {} attLate {} | rcN {} rcBad {} rxl {} | reqN {} | upd {}",
+                    "rate {} Hz | int_timeouts {} | late {} | missed {} | imu_comp {} us (avg {}) | rate_comp {} us (avg {}) | max_dyn {} us | dyn acc {} anl {} pwr {} pk {} trk {} app {} us | pwrN {} pkN {} | attN {} attLate {} vqfMax {} vqfAvg {} | rcN {} rcBad {} rxl {} | reqN {} | upd {}",
                     hz,
                     INT_TIMEOUTS.swap(0, Ordering::Relaxed),
                     IMU_LATE_READS.swap(0, Ordering::Relaxed),
@@ -109,6 +132,8 @@ pub async fn safety() {
                     DYN_PEAKS_RUNS.swap(0, Ordering::Relaxed),
                     ATT_TICKS.swap(0, Ordering::Relaxed),
                     ATT_LATE.swap(0, Ordering::Relaxed),
+                    VQF_MAX_US.swap(0, Ordering::Relaxed),
+                    vqf_avg,
                     RC_FRAMES.swap(0, Ordering::Relaxed),
                     RC_BAD.swap(0, Ordering::Relaxed),
                     RX_LOSSES.swap(0, Ordering::Relaxed),

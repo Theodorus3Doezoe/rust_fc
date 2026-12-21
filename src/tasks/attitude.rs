@@ -7,7 +7,10 @@ use crate::{
     controllers::p_controller::AngleController,
     filters::vqf,
     state::{ArmBlockFlags, FlightMode, SYSTEM},
-    sync::{ATT_LATE, ATT_TICKS, AtomicRates, ImuConsumer, SP_TS_US},
+    sync::{
+        ATT_LATE, ATT_TICKS, AtomicRates, ImuConsumer, SP_TS_US, VQF_COMPUTE_SUM_US, VQF_MAX_US,
+        VQF_UPDATES,
+    },
     types::{ImuBurst, Rates, Vec3},
 };
 
@@ -35,6 +38,7 @@ pub async fn attitude_task(
     let pitch_controller = AngleController::new(pitch_kp, MAX_TILT_RATE);
 
     let mut last_att_log = Instant::now();
+    let cycles_per_us = (embassy_rp::clocks::clk_sys_freq() / 1_000_000).max(1);
 
     loop {
         Timer::at(next).await;
@@ -93,8 +97,20 @@ pub async fn attitude_task(
         // ongebruikt en kost de VQF ~3 ms per update.
         // Let op: bij een mode-switch Rate -> Angle in de vlucht moet de VQF
         // opnieuw convergeren.
-        let (roll, pitch, yaw) = if armed && mode == FlightMode::Angle {
+        #[cfg(feature = "vqf-bench")]
+        let run_vqf = true;
+        #[cfg(not(feature = "vqf-bench"))]
+        let run_vqf = armed && mode == FlightMode::Angle;
+
+        let (roll, pitch, yaw) = if run_vqf {
+            let start_cycles = cortex_m::peripheral::DWT::cycle_count();
             let orientation = vqf.update(avg);
+            let elapsed =
+                cortex_m::peripheral::DWT::cycle_count().wrapping_sub(start_cycles);
+            let us = elapsed / cycles_per_us;
+            VQF_MAX_US.fetch_max(us, Ordering::Relaxed);
+            VQF_COMPUTE_SUM_US.fetch_add(us, Ordering::Relaxed);
+            VQF_UPDATES.fetch_add(1, Ordering::Relaxed);
             let (roll, pitch, yaw) = orientation.euler_angles();
             (roll, pitch, yaw)
         } else {

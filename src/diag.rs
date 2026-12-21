@@ -52,6 +52,9 @@ pub fn reset_session() {
     DYN_PEAKS_RUNS.store(0, Ordering::Relaxed);
     DYN_REQUESTS_SENT.store(0, Ordering::Relaxed);
     DYN_COEFF_UPDATES.store(0, Ordering::Relaxed);
+    VQF_MAX_US.store(0, Ordering::Relaxed);
+    VQF_COMPUTE_SUM_US.store(0, Ordering::Relaxed);
+    VQF_UPDATES.store(0, Ordering::Relaxed);
     SESSION_START_US.store(now_us(), Ordering::Relaxed);
 }
 
