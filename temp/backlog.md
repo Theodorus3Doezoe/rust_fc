@@ -45,8 +45,17 @@
 - Echte altitude-hold vereist een hoogtesensor: barometer (absoluut, buiten goed / binnen rumoerig) of ToF (precies 0–2m, binnen ideaal) — hardware staat nog niet op het board
 - Als de sensor er is: cascaded regeling (hoogte → verticale snelheid → throttle) als extra `FlightMode` naast Angle/Rate; stick wordt dan klimsnelheid i.p.v. gasstand
 
-## Per-task deadlines/watchdogs (later)
-- Later per taak een heartbeat/deadline bewaken (rate/imu/attitude/receiver/esc/workers) en bij overschrijding naar failsafe/disarm; nu bestaan al `ATT_LATE`, `MISSED_CONTROL_TICKS`, `IMU_ALIVE`/stall-detectie.
+## Per-task deadlines/watchdogs + centrale fout/failsafe-logging (morgen)
+- Per taak een heartbeat/deadline bewaken (IMU, rate, attitude, receiver, ESC/workers) en bij overschrijding naar `Failsafe`/disarm; nu wordt IMU-stall alleen gelogd.
+- Failsafe moet alle motoren direct stoppen en later weer veilig te herstellen zijn.
+- Fouten/failsafe-redenen nu verspreid over `State`, `ArmBlockFlags`, `SystemErrorFlags`, `FailsafeAction` en losse tellers; samenbrengen in één duidelijke fout/failsafe-status met reden/severity.
+- Overgangen (arm/disarm/failsafe/calibratie/tilt) één keer gestructureerd loggen i.p.v. verspreide `defmt`-regels; ook zichtbaar in [DIAG]/quiet-overzicht.
+
+## Blackbox / gyro-capture + telemetrie (morgen/daarna)
+- Gyro/accel + setpoints/PID-output vastleggen voor filter- en PID-tuning op echte motorruis.
+- Eerst eenvoudige capture: ringbuffer in RAM of flash (of USB-stream) met vaste header en sample-rate; daarna dump/analyse.
+- Spectrum/FFT-analyse en validatie van RPM-notch, dynamic notch en D-term cutoff.
+- Later USB-CDC/WebSerial-telemetrie en dashboard hiervoor hergebruiken.
 
 ## Safety/arming + VQF-init + accel-cal/flash (geparkeerd, na VQF-piekonderzoek)
 - Bij boot standaard `CALIBRATING | ATTITUDE_NOT_READY` in `arm_errors`; receiver blijft `SYSTEM.can_arm()` checken.
