@@ -41,6 +41,7 @@ pub fn reset_session() {
     IMU_COMPUTE_SUM_US.store(0, Ordering::Relaxed);
     IMU_SAMPLES.store(0, Ordering::Relaxed);
     RATE_MAX_COMPUTE_US.store(0, Ordering::Relaxed);
+    RATE_SLOW_UPDATES.store(0, Ordering::Relaxed);
     MAX_DYN_US.store(0, Ordering::Relaxed);
     DYN_MAX_ACCUM_US.store(0, Ordering::Relaxed);
     DYN_MAX_ANALYSIS_US.store(0, Ordering::Relaxed);

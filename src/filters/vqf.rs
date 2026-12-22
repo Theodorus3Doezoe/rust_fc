@@ -2,11 +2,11 @@ use core::sync::atomic::Ordering;
 use core::time::Duration;
 
 use cortex_m::peripheral::DWT;
-use nalgebra::Vector3;
+use nalgebra::{UnitQuaternion, Vector3};
 use uf_ahrs::{Vqf, VqfParams};
 
 use crate::sync::{VQF_MAX_ACCEL_US, VQF_MAX_GYRO_US};
-use crate::types::ImuBurst;
+use crate::types::{ImuBurst, Vec3};
 
 pub struct VqfFilter {
     vqf: Vqf,
@@ -14,7 +14,7 @@ pub struct VqfFilter {
 }
 
 impl VqfFilter {
-    pub fn new(dt: Duration) -> Self {
+    pub fn new(dt: Duration, initial_accel: Vec3) -> Self {
         let params = VqfParams {
             rest_threshold_gyro: 2.0_f32.to_radians(),
             #[cfg(feature = "vqf-no-bias")]
@@ -23,7 +23,16 @@ impl VqfFilter {
             do_rest_bias_estimation: false,
             ..VqfParams::default()
         };
-        let vqf = Vqf::new(dt, params);
+
+        let accel = Vector3::new(initial_accel.x, initial_accel.y, initial_accel.z);
+        let initial_orientation = if accel.norm() > f32::EPSILON {
+            UnitQuaternion::rotation_between(&accel.normalize(), &Vector3::z())
+                .unwrap_or_else(UnitQuaternion::identity)
+        } else {
+            UnitQuaternion::identity()
+        };
+
+        let vqf = Vqf::new_with_orientation(dt, params, initial_orientation);
         Self {
             vqf,
             cycles_per_us: (embassy_rp::clocks::clk_sys_freq() / 1_000_000).max(1),

@@ -9,7 +9,7 @@ use crate::{
     sync::{
         AtomicF32, AtomicPid, AtomicRates, CONTROL_SAMPLE_SIGNAL, ESC_RAW_SAMPLES, INPUT_TS_US,
         MAX_INPUT_AGE_US, MAX_SP_AGE_US, MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US,
-        RATE_MAX_COMPUTE_US, RATE_SAMPLES, SP_TS_US, Sender,
+        RATE_MAX_COMPUTE_US, RATE_SAMPLES, RATE_SLOW_UPDATES, SP_TS_US, Sender,
     },
     types::{ControlSample, Rates},
 };
@@ -114,6 +114,9 @@ impl RateContext {
             cortex_m::peripheral::DWT::cycle_count().wrapping_sub(start_cycles);
         let compute_us = elapsed_cycles / self.cycles_per_us;
         RATE_MAX_COMPUTE_US.fetch_max(compute_us, Ordering::Relaxed);
+        if compute_us > 30 {
+            RATE_SLOW_UPDATES.fetch_add(1, Ordering::Relaxed);
+        }
         RATE_COMPUTE_SUM_US.fetch_add(compute_us, Ordering::Relaxed);
     }
 }
@@ -151,6 +154,9 @@ pub async fn rate_task(
 
     loop {
         let sample = CONTROL_SAMPLE_SIGNAL.wait().await;
+        #[cfg(feature = "rate-solo")]
+        cortex_m::interrupt::free(|_| ctx.handle_sample(sample));
+        #[cfg(not(feature = "rate-solo"))]
         ctx.handle_sample(sample);
     }
 }

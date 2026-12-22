@@ -19,6 +19,7 @@ pub async fn attitude_task(
     pilot_input: &'static AtomicRates,
     rate_setpoints: &'static AtomicRates,
     attitude_rate_hz: f32,
+    initial_accel: Vec3,
 ) {
     const MAX_YAW_RATE: f32 = f32::to_radians(180.0);
     const MAX_TILT_RATE: f32 = f32::to_radians(180.0);
@@ -27,7 +28,7 @@ pub async fn attitude_task(
     let dt_ns = libm::roundf(1_000_000_000.0 / attitude_rate_hz) as u64;
     let vqf_dt = core::time::Duration::from_nanos(dt_ns);
     let period = Duration::from_nanos(dt_ns);
-    let mut vqf = vqf::VqfFilter::new(vqf_dt);
+    let mut vqf = vqf::VqfFilter::new(vqf_dt, initial_accel);
     let mut next = Instant::now() + period;
 
     let roll_kp: f32 = 6.0;
@@ -38,6 +39,7 @@ pub async fn attitude_task(
 
     let mut last_att_log = Instant::now();
     let cycles_per_us = (embassy_rp::clocks::clk_sys_freq() / 1_000_000).max(1);
+    let mut attitude_ready_cleared = false;
 
     loop {
         Timer::at(next).await;
@@ -141,6 +143,11 @@ pub async fn attitude_task(
             } else {
                 SYSTEM.clear_arm_error(ArmBlockFlags::TOO_TILTED);
             }
+        }
+
+        if run_vqf && !attitude_ready_cleared {
+            SYSTEM.clear_arm_error(ArmBlockFlags::ATTITUDE_NOT_READY);
+            attitude_ready_cleared = true;
         }
 
         let stick = pilot_input.get();

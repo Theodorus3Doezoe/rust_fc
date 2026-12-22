@@ -25,6 +25,7 @@ pub struct Platform {
     pub control_divisor: u32,
     pub control_rate_hz: f32,
     pub attitude_rate_hz: f32,
+    pub initial_accel: crate::types::Vec3,
 }
 
 impl Platform {
@@ -86,6 +87,29 @@ impl Platform {
             }
         }
 
+        #[cfg(feature = "accel-cal")]
+        {
+            // Alleen gebruiken met de drone stil op een waterpas oppervlak.
+            const GRAVITY: f32 = 9.80665;
+            let raw = imu.raw_initial_accel();
+            let offset = crate::types::Vec3 {
+                x: raw.x,
+                y: raw.y,
+                z: raw.z - GRAVITY,
+            };
+            imu.set_accel_offset(offset);
+            defmt::info!(
+                "ACCEL cal raw=({},{},{}) offset=({},{},{})",
+                raw.x,
+                raw.y,
+                raw.z,
+                offset.x,
+                offset.y,
+                offset.z
+            );
+        }
+        let initial_accel = imu.initial_accel();
+
         // give frame init board actuator as provider to frame
 
         let mut frame = frame::Concrete::init(&mut board);
@@ -125,6 +149,7 @@ impl Platform {
             control_divisor,
             control_rate_hz,
             attitude_rate_hz,
+            initial_accel,
         }
     }
 }

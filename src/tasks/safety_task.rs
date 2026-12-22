@@ -7,7 +7,8 @@ use crate::sync::{
     DYN_MAX_PEAKS_US, DYN_MAX_POWER_US, DYN_MAX_TRACK_US, DYN_PEAKS_RUNS, DYN_POWER_RUNS,
     DYN_REQUESTS_SENT, IMU_COMPUTE_SUM_US, IMU_LATE_READS, IMU_MAX_COMPUTE_US, IMU_TICKS,
     ATT_LATE, ATT_TICKS, ESC_DECODED, ESC_RAW_SAMPLES, INT_TIMEOUTS, MAX_DYN_US,
-    MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US, RATE_MAX_COMPUTE_US, RATE_SAMPLES, RC_BAD,
+    MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US, RATE_MAX_COMPUTE_US, RATE_SAMPLES,
+    RATE_SLOW_UPDATES, RC_BAD,
     RC_FRAMES, RPM_COEFF_UPDATES, RX_LOSSES, VQF_COMPUTE_SUM_US, VQF_MAX_ACCEL_US,
     VQF_MAX_GYRO_US, VQF_MAX_US, VQF_SLOW_UPDATES, VQF_UPDATES,
 };
@@ -113,7 +114,7 @@ pub async fn safety() {
 
             if !SYSTEM.is_armed() {
                 defmt::info!(
-                    "rate {} Hz | int_timeouts {} | late {} | missed {} | imu_comp {} us (avg {}) | rate_comp {} us (avg {}) | max_dyn {} us | dyn acc {} anl {} pwr {} pk {} trk {} app {} us | pwrN {} pkN {} | attN {} attLate {} vqfMax {} vqfAvg {} vqfG {} vqfA {} vqfSlow {} | rcN {} rcBad {} rxl {} | escRaw {} escOk {} rpmU {} | reqN {} | upd {}",
+                    "rate {} Hz | int_timeouts {} | late {} | missed {} | imu_comp {} us (avg {}) | rate_comp {} us (avg {}) rateSlow {} | max_dyn {} us | dyn acc {} anl {} pwr {} pk {} trk {} app {} us | pwrN {} pkN {} | attN {} attLate {} vqfMax {} vqfAvg {} vqfG {} vqfA {} vqfSlow {} | rcN {} rcBad {} rxl {} | escRaw {} escOk {} rpmU {} | reqN {} | upd {}",
                     hz,
                     INT_TIMEOUTS.swap(0, Ordering::Relaxed),
                     IMU_LATE_READS.swap(0, Ordering::Relaxed),
@@ -122,6 +123,7 @@ pub async fn safety() {
                     imu_comp_avg,
                     RATE_MAX_COMPUTE_US.swap(0, Ordering::Relaxed),
                     rate_comp_avg,
+                    RATE_SLOW_UPDATES.swap(0, Ordering::Relaxed),
                     MAX_DYN_US.swap(0, Ordering::Relaxed),
                     DYN_MAX_ACCUM_US.swap(0, Ordering::Relaxed),
                     DYN_MAX_ANALYSIS_US.swap(0, Ordering::Relaxed),

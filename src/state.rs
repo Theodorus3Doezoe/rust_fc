@@ -11,6 +11,7 @@ bitflags! {
         const TOO_TILTED        = 1 << 1;
         const CALIBRATING       = 1 << 2;
         const NO_RX             = 1 << 3;
+        const ATTITUDE_NOT_READY = 1 << 4;
     }
 
 
@@ -61,7 +62,9 @@ impl SystemState {
         Self {
             system_state: AtomicU8::new(State::Init as u8),
             flight_mode: AtomicU8::new(FlightMode::Rate as u8),
-            arm_errors: AtomicU16::new(ArmBlockFlags::CALIBRATING.bits()),
+            arm_errors: AtomicU16::new(
+                ArmBlockFlags::CALIBRATING.bits() | ArmBlockFlags::ATTITUDE_NOT_READY.bits(),
+            ),
             system_errors: AtomicU16::new(0),
             failsafe: AtomicU16::new(FailsafeAction::None as u16),
         }

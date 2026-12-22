@@ -20,23 +20,23 @@ unsafe fn SWI_IRQ_0() {
     unsafe { RATE_EXECUTOR.on_interrupt() }
 }
 
-/// Aux-executor op P2 voor de rate-loop, onder de async-drivers op P1 en de
-/// imu-taak op P0.
+/// Rate-executor op P1, gelijk aan de async-drivers/RX. Daardoor kan een
+/// driver-interrupt de rate-hotpath niet meer preempten, en kan de P0
+/// imu-taak niet tijdens de rate-hotpath gewekt worden.
 #[interrupt]
 unsafe fn SWI_IRQ_1() {
     unsafe { AUX_EXECUTOR.on_interrupt() }
 }
 
-/// Receiver-executor op P1: de RX mag nooit verhongeren, ook niet als de
-/// attitude-taak druk bezig is of de rate-loop veel CPU gebruikt.
+/// Receiver-executor op P1, gedeeld met de drivers en de rate-loop.
 #[interrupt]
 unsafe fn SWI_IRQ_2() {
     unsafe { RX_EXECUTOR.on_interrupt() }
 }
 
 /// Attitude/VQF-executor op P3: boven de background-thread, onder de
-/// rate-loop (P2), drivers/RX (P1) en IMU (P0). De timer staat ook op P3 en
-/// kan deze executor daardoor niet preempten.
+/// rate-loop/drivers/RX (P1) en IMU (P0). De timer staat ook op P3 en kan
+/// deze executor daardoor niet preempten.
 #[interrupt]
 unsafe fn SWI_IRQ_3() {
     unsafe { ATTITUDE_EXECUTOR.on_interrupt() }
@@ -49,7 +49,7 @@ pub fn create_rate_excecutor() -> SendSpawner {
 }
 
 pub fn create_aux_excecutor() -> SendSpawner {
-    SWI_IRQ_1.set_priority(Priority::P2);
+    SWI_IRQ_1.set_priority(Priority::P1);
     AUX_EXECUTOR.start(SWI_IRQ_1)
 }
 

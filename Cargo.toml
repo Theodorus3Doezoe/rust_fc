@@ -11,7 +11,9 @@ vqf-bench = []
 rpm-bench = []
 vqf-no-bias = []
 vqf-solo = []
+rate-solo = []
 motor-bench = []
+accel-cal = []
 
 [dependencies]
 biquad = "0.6.0"

@@ -30,6 +30,8 @@ pub static IMU_COMPUTE_SUM_US: AtomicU32 = AtomicU32::new(0);
 pub static IMU_SAMPLES: AtomicU32 = AtomicU32::new(0);
 /// Maximale compute-tijd van de rate-taak (PID/mixer/DShot) in µs, per meetinterval.
 pub static RATE_MAX_COMPUTE_US: AtomicU32 = AtomicU32::new(0);
+/// Aantal rate-samples met een compute-tijd > 30 µs (preemptie-diagnose).
+pub static RATE_SLOW_UPDATES: AtomicU32 = AtomicU32::new(0);
 /// Maximale tijd van `dyn_notch.process` in µs, per meetinterval.
 pub static MAX_DYN_US: AtomicU32 = AtomicU32::new(0);
 /// Onderdelen van `dyn_notch.process` (max in µs per meetinterval).
