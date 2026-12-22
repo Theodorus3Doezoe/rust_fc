@@ -137,6 +137,124 @@ def frequency_table(
     return result
 
 
+def quick_metrics(
+    fs: float, lpf1: float, lpf2: float, q: float, throttle: float = 0.5
+) -> dict[str, float]:
+    """Compact metrics used by the sweep mode."""
+    model = DtermFilterModel(fs, lpf1, lpf2, q)
+
+    def delay_ms(freq: float) -> float:
+        df = 0.25
+        h1 = model.response(max(0.01, freq - df))
+        h2 = model.response(freq + df)
+        dphi = cmath.phase(h2) - cmath.phase(h1)
+        while dphi > math.pi:
+            dphi -= 2.0 * math.pi
+        while dphi < -math.pi:
+            dphi += 2.0 * math.pi
+        dw = 2.0 * math.pi * (2.0 * df) / fs
+        return -dphi / dw / fs * 1000.0
+
+    ref_db = 20.0 * math.log10(max(abs(model.response(10.0)), 1e-12))
+
+    def gain_at(freq: float) -> float:
+        return 20.0 * math.log10(max(abs(model.response(freq)), 1e-12))
+
+    step = step_response(model, duration_s=0.02)
+    return {
+        "delay50_ms": delay_ms(50.0),
+        "delay100_ms": delay_ms(100.0),
+        "atten500_db": ref_db - gain_at(500.0),
+        "atten1000_db": ref_db - gain_at(1000.0),
+        "settle2_ms": step["settle_2pct_ms"],
+        "t95_ms": step["t95_ms"],
+        "overshoot_pct": step["overshoot_pct"],
+    }
+
+
+def dynamic_cutoff(lpf1_min: float, lpf1_max: float, expo: float, throttle: float) -> float:
+    t = min(1.0, max(0.0, throttle))
+    expof = min(1.0, max(0.0, expo / 10.0))
+    curve = t * (1.0 - t) * expof + t
+    return lpf1_min + (lpf1_max - lpf1_min) * curve
+
+
+def run_sweep(
+    fs: float,
+    lpf2: float,
+    q: float,
+    throttle: float,
+    max_delay_ms: float | None,
+    min_atten_db: float | None,
+    top: int,
+) -> None:
+    mins = [50.0, 75.0, 100.0, 125.0]
+    maxs = [125.0, 150.0, 200.0, 250.0]
+    lpf2s = [150.0, 200.0, 250.0, 300.0]
+    expos = [0.0, 5.0, 10.0]
+
+    candidates = []
+    for lpf1_min in mins:
+        for lpf1_max in maxs:
+            if lpf1_max < lpf1_min:
+                continue
+            for expo in expos:
+                eff = dynamic_cutoff(lpf1_min, lpf1_max, expo, throttle)
+                for lpf2_hz in lpf2s:
+                    m = quick_metrics(fs, eff, lpf2_hz, q, throttle)
+                    if max_delay_ms is not None and m["delay50_ms"] > max_delay_ms:
+                        continue
+                    if min_atten_db is not None and m["atten500_db"] < min_atten_db:
+                        continue
+                    candidates.append(
+                        (lpf1_min, lpf1_max, expo, lpf2_hz, eff, m)
+                    )
+
+    if not candidates:
+        print("Geen kandidaten binnen de opgegeven grenzen.")
+        return
+
+    # Pareto-front op lage latency (delay50) en hoge 500Hz-demping.
+    frontier = []
+    for i, cand in enumerate(candidates):
+        _, _, _, _, _, mi = cand
+        dominated = False
+        for j, other in enumerate(candidates):
+            if i == j:
+                continue
+            mj = other[5]
+            if (
+                mj["delay50_ms"] <= mi["delay50_ms"]
+                and mj["atten500_db"] >= mi["atten500_db"]
+                and (
+                    mj["delay50_ms"] < mi["delay50_ms"]
+                    or mj["atten500_db"] > mi["atten500_db"]
+                )
+            ):
+                dominated = True
+                break
+        if not dominated:
+            frontier.append(cand)
+
+    frontier.sort(key=lambda c: c[5]["delay50_ms"])
+    print(
+        f"Sweep (throttle={throttle:.2f}, fs={fs:.1f}, Q={q:.3f}); "
+        f"Pareto-front op delay50 vs atten500, {len(frontier)} punten:"
+    )
+    print(
+        f"{'min':>5} {'max':>5} {'expo':>5} {'lpf2':>5} "
+        f"{'cut@t':>7} {'d50ms':>6} {'d100ms':>6} {'att500':>7} "
+        f"{'att1k':>6} {'settle2':>7} {'t95ms':>6}"
+    )
+    for lpf1_min, lpf1_max, expo, lpf2_hz, eff, m in frontier[:top]:
+        print(
+            f"{lpf1_min:5.0f} {lpf1_max:5.0f} {expo:5.1f} {lpf2_hz:5.0f} "
+            f"{eff:7.1f} {m['delay50_ms']:6.2f} {m['delay100_ms']:6.2f} "
+            f"{m['atten500_db']:7.1f} {m['atten1000_db']:6.1f} "
+            f"{m['settle2_ms']:7.2f} {m['t95_ms']:6.2f}"
+        )
+
+
 def step_response(model: DtermFilterModel, duration_s: float = 0.05) -> dict[str, float]:
     model.reset()
     n = int(duration_s * model.fs)
@@ -184,7 +302,24 @@ def main() -> None:
     parser.add_argument("--throttle", type=float, default=0.0, help="throttle for dynamic cutoff (0..1)")
     parser.add_argument("--lpf2", type=float, default=250.0, help="biquad cutoff in Hz")
     parser.add_argument("--q", type=float, default=1.0 / math.sqrt(2.0), help="biquad Q")
+    parser.add_argument("--sweep", action="store_true", help="scan min/max/expo/lpf2 combinations")
+    parser.add_argument("--sweep-throttle", type=float, default=0.5)
+    parser.add_argument("--max-delay-ms", type=float)
+    parser.add_argument("--min-atten-db", type=float)
+    parser.add_argument("--sweep-top", type=int, default=25)
     args = parser.parse_args()
+
+    if args.sweep:
+        run_sweep(
+            args.fs,
+            args.lpf2,
+            args.q,
+            args.sweep_throttle,
+            args.max_delay_ms,
+            args.min_atten_db,
+            args.sweep_top,
+        )
+        return
 
     lpf1 = args.lpf1
     dynamic_desc = ""
