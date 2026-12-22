@@ -68,9 +68,24 @@ pub mod esc {
 
 pub const NOMINAL_IMU_RATE_HZ: u16 = <imu::Raw as Imu<imu::Spi>>::SAMPLE_RATE_HZ;
 pub const TARGET_RATE_HZ: f32 = 4_000.0;
+pub const TARGET_ATTITUDE_RATE_HZ: f32 = 500.0;
 pub const GYRO_FILTER_CUTOFF_HZ: f32 = 80.0;
 
-pub const ATTITUDE_FREQ_HZ: u16 = 200;
+#[derive(Clone, Copy, Debug)]
+pub struct RateDivider {
+    pub divisor: u32,
+    pub rate_hz: f32,
+}
+
+/// Kies de integer deler die het dichtst bij `target_hz` ligt en geef de
+/// werkelijke frequentie terug.
+pub fn nearest_rate_divider(imu_rate_hz: f32, target_hz: f32) -> RateDivider {
+    let divisor = libm::roundf(imu_rate_hz / target_hz.max(1.0)).max(1.0) as u32;
+    RateDivider {
+        divisor,
+        rate_hz: imu_rate_hz / divisor as f32,
+    }
+}
 
 pub const SERVO_FREQ_HZ: u32 = 250;
 pub const DSHOT_SPEED_HZ: u32 = 600_000;

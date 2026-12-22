@@ -24,6 +24,7 @@ pub struct Platform {
     pub imu_rate_hz: f32,
     pub control_divisor: u32,
     pub control_rate_hz: f32,
+    pub attitude_rate_hz: f32,
 }
 
 impl Platform {
@@ -58,12 +59,20 @@ impl Platform {
             }
         };
 
-        let control_divisor = libm::roundf(imu_rate_hz / TARGET_RATE_HZ).max(1.0) as u32;
-        let control_rate_hz = imu_rate_hz / control_divisor as f32;
+        let control = nearest_rate_divider(imu_rate_hz, TARGET_RATE_HZ);
+        let attitude = nearest_rate_divider(imu_rate_hz, TARGET_ATTITUDE_RATE_HZ);
+        let control_divisor = control.divisor;
+        let control_rate_hz = control.rate_hz;
+        let attitude_rate_hz = attitude.rate_hz;
         defmt::info!(
             "IMU control rate: {} Hz (divisor {})",
             control_rate_hz,
             control_divisor
+        );
+        defmt::info!(
+            "IMU attitude rate: {} Hz (divisor {})",
+            attitude_rate_hz,
+            attitude.divisor
         );
 
         let mut imu = imu::Calibrated::new(raw_imu);
@@ -115,6 +124,7 @@ impl Platform {
             imu_rate_hz,
             control_divisor,
             control_rate_hz,
+            attitude_rate_hz,
         }
     }
 }

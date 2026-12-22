@@ -3,7 +3,6 @@ use core::sync::atomic::Ordering;
 use embassy_time::{Duration, Instant, Timer};
 
 use crate::{
-    config::ATTITUDE_FREQ_HZ,
     controllers::p_controller::AngleController,
     filters::vqf,
     state::{ArmBlockFlags, FlightMode, SYSTEM},
@@ -19,16 +18,16 @@ pub async fn attitude_task(
     mut consumer: ImuConsumer,
     pilot_input: &'static AtomicRates,
     rate_setpoints: &'static AtomicRates,
+    attitude_rate_hz: f32,
 ) {
     const MAX_YAW_RATE: f32 = f32::to_radians(180.0);
     const MAX_TILT_RATE: f32 = f32::to_radians(180.0);
     const MAX_RATE_RAD_S: f32 = f32::to_radians(180.0);
 
-    const ATTITUDE_DT: core::time::Duration =
-        core::time::Duration::from_micros(1_000_000 / ATTITUDE_FREQ_HZ as u64);
-    // defmt::info!("Attitude dt: {} µs", ATTITUDE_DT.as_micros() as u32);
-    let mut vqf = vqf::VqfFilter::new(ATTITUDE_DT);
-    let period = Duration::from_micros(1_000_000 / ATTITUDE_FREQ_HZ as u64);
+    let dt_ns = libm::roundf(1_000_000_000.0 / attitude_rate_hz) as u64;
+    let vqf_dt = core::time::Duration::from_nanos(dt_ns);
+    let period = Duration::from_nanos(dt_ns);
+    let mut vqf = vqf::VqfFilter::new(vqf_dt);
     let mut next = Instant::now() + period;
 
     let roll_kp: f32 = 6.0;

@@ -78,9 +78,15 @@ async fn main(spawner: Spawner) {
     );
     // Attitude/VQF op P3: boven de background-thread, onder rate (P2),
     // drivers/RX (P1) en IMU (P0).
-    platform
-        .attitude_spawner
-        .spawn(attitude_task(imu_consumer, &PILOT_INPUT, &RATE_SETPOINTS).unwrap());
+    platform.attitude_spawner.spawn(
+        attitude_task(
+            imu_consumer,
+            &PILOT_INPUT,
+            &RATE_SETPOINTS,
+            platform.attitude_rate_hz,
+        )
+        .unwrap(),
+    );
     spawner.spawn(notch_worker_task().unwrap());
     spawner.spawn(rpm_worker_task().unwrap());
 }
