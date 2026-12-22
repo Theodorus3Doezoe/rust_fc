@@ -37,6 +37,8 @@ pub trait Board: ActuatorProvider {
     fn start_aux_executor() -> SendSpawner;
     /// Executor op P1 speciaal voor de receiver: die mag nooit verhongeren.
     fn start_rx_executor() -> SendSpawner;
+    /// Executor voor attitude/VQF op P3: boven background, onder flight control.
+    fn start_attitude_executor() -> SendSpawner;
 }
 
 use crate::config::ExcecutorPriority;

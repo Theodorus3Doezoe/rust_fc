@@ -76,9 +76,11 @@ async fn main(spawner: Spawner) {
         )
         .unwrap(),
     );
-    // Attitude draait op de thread-executor, dus onder de rate-loop (P2) en
-    // receiver (P1), zodat een dure VQF-update de rate-loop nooit blokkeert.
-    spawner.spawn(attitude_task(imu_consumer, &PILOT_INPUT, &RATE_SETPOINTS).unwrap());
+    // Attitude/VQF op P3: boven de background-thread, onder rate (P2),
+    // drivers/RX (P1) en IMU (P0).
+    platform
+        .attitude_spawner
+        .spawn(attitude_task(imu_consumer, &PILOT_INPUT, &RATE_SETPOINTS).unwrap());
     spawner.spawn(notch_worker_task().unwrap());
     spawner.spawn(rpm_worker_task().unwrap());
 }

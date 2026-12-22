@@ -45,6 +45,9 @@
 - Echte altitude-hold vereist een hoogtesensor: barometer (absoluut, buiten goed / binnen rumoerig) of ToF (precies 0–2m, binnen ideaal) — hardware staat nog niet op het board
 - Als de sensor er is: cascaded regeling (hoogte → verticale snelheid → throttle) als extra `FlightMode` naast Angle/Rate; stick wordt dan klimsnelheid i.p.v. gasstand
 
+## Per-task deadlines/watchdogs (later)
+- Later per taak een heartbeat/deadline bewaken (rate/imu/attitude/receiver/esc/workers) en bij overschrijding naar failsafe/disarm; nu bestaan al `ATT_LATE`, `MISSED_CONTROL_TICKS`, `IMU_ALIVE`/stall-detectie.
+
 ## Safety/arming + VQF-init + accel-cal/flash (geparkeerd, na VQF-piekonderzoek)
 - Bij boot standaard `CALIBRATING | ATTITUDE_NOT_READY` in `arm_errors`; receiver blijft `SYSTEM.can_arm()` checken.
 - `ATTITUDE_NOT_READY` pas wissen in `attitude_task` na geldige VQF-update + tilt-check.

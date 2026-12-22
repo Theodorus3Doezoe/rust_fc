@@ -20,6 +20,7 @@ pub struct Platform {
     pub rate_spawner: SendSpawner,
     pub aux_spawner: SendSpawner,
     pub rx_spawner: SendSpawner,
+    pub attitude_spawner: SendSpawner,
     pub imu_rate_hz: f32,
     pub control_divisor: u32,
     pub control_rate_hz: f32,
@@ -98,6 +99,7 @@ impl Platform {
         let rate_spawner = ActiveBoard::start_rate_executor();
         let aux_spawner = ActiveBoard::start_aux_executor();
         let rx_spawner = ActiveBoard::start_rx_executor();
+        let attitude_spawner = ActiveBoard::start_attitude_executor();
 
         Self {
             board,
@@ -109,6 +111,7 @@ impl Platform {
             rate_spawner,
             aux_spawner,
             rx_spawner,
+            attitude_spawner,
             imu_rate_hz,
             control_divisor,
             control_rate_hz,

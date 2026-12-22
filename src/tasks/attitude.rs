@@ -102,6 +102,9 @@ pub async fn attitude_task(
 
         let (roll, pitch, yaw) = if run_vqf {
             let start_cycles = cortex_m::peripheral::DWT::cycle_count();
+            #[cfg(feature = "vqf-solo")]
+            let orientation = cortex_m::interrupt::free(|_| vqf.update(avg));
+            #[cfg(not(feature = "vqf-solo"))]
             let orientation = vqf.update(avg);
             let elapsed =
                 cortex_m::peripheral::DWT::cycle_count().wrapping_sub(start_cycles);

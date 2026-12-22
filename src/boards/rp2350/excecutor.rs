@@ -7,29 +7,39 @@ use embassy_rp::interrupt;
 use embassy_rp::interrupt::SWI_IRQ_0;
 use embassy_rp::interrupt::SWI_IRQ_1;
 use embassy_rp::interrupt::SWI_IRQ_2;
+use embassy_rp::interrupt::SWI_IRQ_3;
 use embassy_rp::interrupt::{InterruptExt, Priority};
 
 static RATE_EXECUTOR: InterruptExecutor = InterruptExecutor::new();
 static AUX_EXECUTOR: InterruptExecutor = InterruptExecutor::new();
 static RX_EXECUTOR: InterruptExecutor = InterruptExecutor::new();
+static ATTITUDE_EXECUTOR: InterruptExecutor = InterruptExecutor::new();
 
 #[interrupt]
 unsafe fn SWI_IRQ_0() {
     unsafe { RATE_EXECUTOR.on_interrupt() }
 }
 
-/// Support-executor: attitude. Draait op P2 (boven de thread-executor, onder
-/// de async-drivers op P1 en de rate-loop op P0).
+/// Aux-executor op P2 voor de rate-loop, onder de async-drivers op P1 en de
+/// imu-taak op P0.
 #[interrupt]
 unsafe fn SWI_IRQ_1() {
     unsafe { AUX_EXECUTOR.on_interrupt() }
 }
 
 /// Receiver-executor op P1: de RX mag nooit verhongeren, ook niet als de
-/// attitude-taak op P2 druk bezig is of de rate-loop bijna alle CPU gebruikt.
+/// attitude-taak druk bezig is of de rate-loop veel CPU gebruikt.
 #[interrupt]
 unsafe fn SWI_IRQ_2() {
     unsafe { RX_EXECUTOR.on_interrupt() }
+}
+
+/// Attitude/VQF-executor op P3: boven de background-thread, onder de
+/// rate-loop (P2), drivers/RX (P1) en IMU (P0). De timer staat ook op P3 en
+/// kan deze executor daardoor niet preempten.
+#[interrupt]
+unsafe fn SWI_IRQ_3() {
+    unsafe { ATTITUDE_EXECUTOR.on_interrupt() }
 }
 
 pub fn create_rate_excecutor() -> SendSpawner {
@@ -46,6 +56,11 @@ pub fn create_aux_excecutor() -> SendSpawner {
 pub fn create_rx_excecutor() -> SendSpawner {
     SWI_IRQ_2.set_priority(Priority::P1);
     RX_EXECUTOR.start(SWI_IRQ_2)
+}
+
+pub fn create_attitude_excecutor() -> SendSpawner {
+    SWI_IRQ_3.set_priority(Priority::P3);
+    ATTITUDE_EXECUTOR.start(SWI_IRQ_3)
 }
 
 impl PriorityLevel for embassy_rp::interrupt::Priority {

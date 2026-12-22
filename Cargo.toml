@@ -10,6 +10,7 @@ quiet-logs = []
 vqf-bench = []
 rpm-bench = []
 vqf-no-bias = []
+vqf-solo = []
 motor-bench = []
 
 [dependencies]
