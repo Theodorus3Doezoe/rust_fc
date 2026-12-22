@@ -31,8 +31,7 @@ const GYRO_TO_RAD: f32 = GYRO_DPS_PER_LSB * core::f32::consts::PI / 180.0;
 const ACCEL_G_PER_LSB: f32 = 0.000488;
 const ACCEL_TO_MS2: f32 = ACCEL_G_PER_LSB * 9.80665;
 
-const TAP_CFG: u8 = 0x58;
-const STATUS_REG: u8 = 0x1E;
+
 
 #[derive(Debug, defmt::Format)]
 pub enum Lsm6dsoxError<E> {
@@ -112,43 +111,14 @@ where
             .await
             .map_err(Lsm6dsoxError::Spi)?;
 
-        // tap cfg
-        let mut tap = [TAP_CFG | READ_BIT, 0x00];
-
-        self.spi
-            .transfer_in_place(&mut tap)
-            .await
-            .map_err(Lsm6dsoxError::Spi)?;
-
-        let value = tap[1] | 0x01;
-        self.spi
-            .write(&[TAP_CFG, value])
-            .await
-            .map_err(Lsm6dsoxError::Spi)?;
-
-        let mut check = [TAP_CFG | READ_BIT, 0x00];
-        self.spi
-            .transfer_in_place(&mut check)
-            .await
-            .map_err(Lsm6dsoxError::Spi)?;
-
-        let readback = check[1];
-
-        let lir_enabled = (readback & 0x01) != 0;
-
-        defmt::info!("TAP_CFG readback={} lir={}", readback, lir_enabled);
-
-        // 9. INT1 alleen op Gyro Data Ready (bit 1). Latched via TAP_CFG,
-        //    zodat INT1 hoog blijft tot STATUS_REG gelezen wordt.
+        // 9. INT1 alleen op Gyro Data Ready (bit 1).
+        //
+        // COUNTER_BDR_REG1.dataready_pulsed blijft 0 (default): data-ready is
+        // latched en wordt gewist door de hogere byte van een gyro-as te lezen
+        // (die zit in de burst-read hieronder). Geen losse STATUS_REG-read
+        // nodig; die kostte per sample een extra SPI/DMA-transactie.
         self.spi
             .write(&[INT1_CTRL, 0x02])
-            .await
-            .map_err(Lsm6dsoxError::Spi)?;
-
-        // 10. STATUS_REG lezen om een eventueel hangende latch te clearen.
-        let mut status = [STATUS_REG | READ_BIT, 0x00];
-        self.spi
-            .transfer_in_place(&mut status)
             .await
             .map_err(Lsm6dsoxError::Spi)?;
 
@@ -180,12 +150,6 @@ where
         {
             return Err(ImuError::Timeout);
         }
-
-        let mut status = [STATUS_REG | READ_BIT, 0x00];
-        self.spi
-            .transfer_in_place(&mut status)
-            .await
-            .map_err(ImuError::Spi)?;
 
         let mut buf = [0u8; 13];
         buf[0] = OUTX_L_G | READ_BIT;
