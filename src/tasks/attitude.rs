@@ -92,15 +92,13 @@ pub async fn attitude_task(
         let mode = SYSTEM.get_flight_mode();
         let armed = SYSTEM.is_armed();
 
-        // VQF alleen draaien als we hem echt nodig hebben: Angle-mode of de
-        // tilt-check vóór het armen. In Rate-mode (armed) is de oriëntatie
-        // ongebruikt en kost de VQF ~3 ms per update.
-        // Let op: bij een mode-switch Rate -> Angle in de vlucht moet de VQF
-        // opnieuw convergeren.
+        // VQF draait altijd zolang we disarmed zijn (voor de tilt-check en
+        // zodat de oriëntatie al convergent is bij het armen), en in armed
+        // Angle-mode. In armed Rate-mode is oriëntatie ongebruikt.
         #[cfg(feature = "vqf-bench")]
         let run_vqf = true;
         #[cfg(not(feature = "vqf-bench"))]
-        let run_vqf = armed && mode == FlightMode::Angle;
+        let run_vqf = !armed || mode == FlightMode::Angle;
 
         let (roll, pitch, yaw) = if run_vqf {
             let start_cycles = cortex_m::peripheral::DWT::cycle_count();

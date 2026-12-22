@@ -74,7 +74,7 @@ pub async fn receiver_task(
                     throttle_atomic.set(data.throttle);
                     pilot_input.set(data.rates);
                     disarmed_since = None;
-                    if data.throttle < 0.05 {
+                    if data.throttle < 0.05 && SYSTEM.can_arm() {
                         SYSTEM.set_state(State::Armed);
                     }
                 } else {
