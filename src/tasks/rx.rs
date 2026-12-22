@@ -4,8 +4,8 @@ use crate::{
     receiver::receiver::Receiver,
     state::{FailsafeAction, SYSTEM, State, SystemErrorFlags},
     sync::{
-        AtomicF32, AtomicRates, INPUT_TS_US, RC_FRAMES, RC_LAST_US, RC_MAX_GAP_US, RX_LOSSES,
-        RX_LOSS_TOTAL_US, RX_MAX_LOSS_US,
+        AtomicF32, AtomicRates, INPUT_TS_US, RC_FRAMES, RC_LAST_US, RC_MAX_GAP_US,
+        RX_LOSS_TOTAL_US, RX_LOSSES, RX_MAX_LOSS_US,
     },
 };
 use embassy_time::{Duration, Instant, with_timeout};

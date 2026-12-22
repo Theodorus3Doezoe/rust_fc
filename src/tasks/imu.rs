@@ -14,7 +14,7 @@ use crate::{
         CONTROL_SAMPLE_SIGNAL, IMU_ALIVE, IMU_COMPUTE_SUM_US, IMU_MAX_COMPUTE_US, IMU_SAMPLES,
         IMU_TICKS, ImuProducer,
     },
-    types::ControlSample,
+    types::{ControlSample, ImuBurst},
 };
 
 /// Baseline + gyro-LPF: IMU lezen, LPF toepassen en elke `divisor`-de sample doorgeven.
@@ -81,7 +81,10 @@ pub async fn imu_task(
         let filtered_gyro = rpm_filter.apply(burst.gyro);
         let filtered_gyro = dyn_notch.process(filtered_gyro);
         let filtered_gyro = gyro_filter.apply(filtered_gyro);
-        let _ = producer.enqueue(burst);
+        let _ = producer.enqueue(ImuBurst {
+            gyro: filtered_gyro,
+            accel: burst.accel,
+        });
 
         counter += 1;
         if counter >= divisor {

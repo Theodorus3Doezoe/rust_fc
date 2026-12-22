@@ -52,3 +52,11 @@
 - Accelerometer-trim/level-calibratie (vlak oppervlak, offsets t.o.v. (0,0,+1g)) achter een feature.
 - Daarna persistente opslag in gereserveerde flash-sector (magic/versie/offsets/CRC), schrijven alleen disarmed.
 - Eerst nu: VQF max-piek (~297 µs t.o.v. avg ~66 µs) onderzoeken/aanpakken.
+
+## Attitude-queue / laatste-waarde optimalisatie (later)
+- Nu: attitude-taak draint de SPSC IMU-queue en middelt gyro+accel over ~5 ms (boxcar), daarna VQF.
+- Later indien nodig: queue vervangen door lock-free double-buffer/SeqLock met gefilterde gyro + accel, zodat attitude de laatste gefilterde waarde pakt zoals Betaflight (geen per-sample queue-copy in P0).
+- Niet de ruwe gyro als "laatste waarde" gebruiken i.v.m. aliasing; uitsluitend de gefilterde gyro.
+- Houd rekening met vaste VQF-sampleperiode: een mode-afhankelijke attitude-rate (bijv. 100 Hz rate / ~400–500 Hz angle) vraagt om passende dt/re-init of herbouw van VQF, niet alleen een andere timerperiode.
+- Voorbeeld integer-decimatie vanuit 6803 Hz: /16 ≈ 425 Hz, /32 ≈ 213 Hz, /64 ≈ 106 Hz.
+- Concrete uitwerking: `imu_task` telt samples en publiceert elke N-de sample (bijv. 14e/16e/68e) als attitude-sample richting de attitude-taak (queue of lock-free snapshot + wake/Signal), zodat attitude-rate exact `imu_rate / N` is en de VQF-`dt` daarop aansluit; verkies dit boven een losse timer om beat/jitter te voorkomen.

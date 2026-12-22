@@ -9,7 +9,7 @@ use crate::{
     state::{ArmBlockFlags, FlightMode, SYSTEM},
     sync::{
         ATT_LATE, ATT_TICKS, AtomicRates, ImuConsumer, SP_TS_US, VQF_COMPUTE_SUM_US, VQF_MAX_US,
-        VQF_UPDATES,
+        VQF_SLOW_UPDATES, VQF_UPDATES,
     },
     types::{ImuBurst, Rates, Vec3},
 };
@@ -107,6 +107,9 @@ pub async fn attitude_task(
                 cortex_m::peripheral::DWT::cycle_count().wrapping_sub(start_cycles);
             let us = elapsed / cycles_per_us;
             VQF_MAX_US.fetch_max(us, Ordering::Relaxed);
+            if us > 80 {
+                VQF_SLOW_UPDATES.fetch_add(1, Ordering::Relaxed);
+            }
             VQF_COMPUTE_SUM_US.fetch_add(us, Ordering::Relaxed);
             VQF_UPDATES.fetch_add(1, Ordering::Relaxed);
             let (roll, pitch, yaw) = orientation.euler_angles();

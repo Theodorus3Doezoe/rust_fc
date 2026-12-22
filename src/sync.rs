@@ -50,6 +50,9 @@ pub static DYN_COEFF_UPDATES: AtomicU32 = AtomicU32::new(0);
 pub static DYN_RESPONSE_READY: AtomicBool = AtomicBool::new(false);
 /// VQF update-tijd (max en som in µs) en aantal updates.
 pub static VQF_MAX_US: AtomicU32 = AtomicU32::new(0);
+pub static VQF_MAX_GYRO_US: AtomicU32 = AtomicU32::new(0);
+pub static VQF_MAX_ACCEL_US: AtomicU32 = AtomicU32::new(0);
+pub static VQF_SLOW_UPDATES: AtomicU32 = AtomicU32::new(0);
 pub static VQF_COMPUTE_SUM_US: AtomicU32 = AtomicU32::new(0);
 pub static VQF_UPDATES: AtomicU32 = AtomicU32::new(0);
 /// ESC/DShot-telemetrie-diagnostiek.

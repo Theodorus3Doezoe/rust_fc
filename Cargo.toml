@@ -9,6 +9,7 @@ dyn-timing = []
 quiet-logs = []
 vqf-bench = []
 rpm-bench = []
+vqf-no-bias = []
 motor-bench = []
 
 [dependencies]

@@ -8,7 +8,8 @@ use crate::sync::{
     DYN_REQUESTS_SENT, IMU_COMPUTE_SUM_US, IMU_LATE_READS, IMU_MAX_COMPUTE_US, IMU_TICKS,
     ATT_LATE, ATT_TICKS, ESC_DECODED, ESC_RAW_SAMPLES, INT_TIMEOUTS, MAX_DYN_US,
     MISSED_CONTROL_TICKS, RATE_COMPUTE_SUM_US, RATE_MAX_COMPUTE_US, RATE_SAMPLES, RC_BAD,
-    RC_FRAMES, RPM_COEFF_UPDATES, RX_LOSSES, VQF_COMPUTE_SUM_US, VQF_MAX_US, VQF_UPDATES,
+    RC_FRAMES, RPM_COEFF_UPDATES, RX_LOSSES, VQF_COMPUTE_SUM_US, VQF_MAX_ACCEL_US,
+    VQF_MAX_GYRO_US, VQF_MAX_US, VQF_SLOW_UPDATES, VQF_UPDATES,
 };
 
 #[embassy_executor::task]
@@ -112,7 +113,7 @@ pub async fn safety() {
 
             if !SYSTEM.is_armed() {
                 defmt::info!(
-                    "rate {} Hz | int_timeouts {} | late {} | missed {} | imu_comp {} us (avg {}) | rate_comp {} us (avg {}) | max_dyn {} us | dyn acc {} anl {} pwr {} pk {} trk {} app {} us | pwrN {} pkN {} | attN {} attLate {} vqfMax {} vqfAvg {} | rcN {} rcBad {} rxl {} | escRaw {} escOk {} rpmU {} | reqN {} | upd {}",
+                    "rate {} Hz | int_timeouts {} | late {} | missed {} | imu_comp {} us (avg {}) | rate_comp {} us (avg {}) | max_dyn {} us | dyn acc {} anl {} pwr {} pk {} trk {} app {} us | pwrN {} pkN {} | attN {} attLate {} vqfMax {} vqfAvg {} vqfG {} vqfA {} vqfSlow {} | rcN {} rcBad {} rxl {} | escRaw {} escOk {} rpmU {} | reqN {} | upd {}",
                     hz,
                     INT_TIMEOUTS.swap(0, Ordering::Relaxed),
                     IMU_LATE_READS.swap(0, Ordering::Relaxed),
@@ -134,6 +135,9 @@ pub async fn safety() {
                     ATT_LATE.swap(0, Ordering::Relaxed),
                     VQF_MAX_US.swap(0, Ordering::Relaxed),
                     vqf_avg,
+                    VQF_MAX_GYRO_US.swap(0, Ordering::Relaxed),
+                    VQF_MAX_ACCEL_US.swap(0, Ordering::Relaxed),
+                    VQF_SLOW_UPDATES.swap(0, Ordering::Relaxed),
                     RC_FRAMES.swap(0, Ordering::Relaxed),
                     RC_BAD.swap(0, Ordering::Relaxed),
                     RX_LOSSES.swap(0, Ordering::Relaxed),
