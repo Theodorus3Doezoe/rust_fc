@@ -25,6 +25,12 @@ impl DtermFilter {
         }
     }
 
+    /// Wis de filtertoestand zodat een re-arm geen oude D-term-Transient geeft.
+    pub fn reset(&mut self) {
+        self.prev_d_filtered = 0.0;
+        self.d_term.reset_state();
+    }
+
     pub fn apply(&mut self, raw_dterm: f32) -> f32 {
         let d_filtered = self.prev_d_filtered + self.alpha * (raw_dterm - self.prev_d_filtered);
         self.prev_d_filtered = d_filtered;

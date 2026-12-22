@@ -43,6 +43,7 @@ impl PidController {
     pub fn reset(&mut self) {
         self.i_term = 0.0;
         self.prev_measurement = 0.0;
+        self.dterm_filter.reset();
     }
 
     pub fn set_kp(&mut self, kp: f32) {
