@@ -177,18 +177,34 @@ def step_response(model: DtermFilterModel, duration_s: float = 0.05) -> dict[str
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fs", type=float, default=3401.8464, help="PID/sample rate in Hz")
-    parser.add_argument("--lpf1", type=float, default=150.0, help="PT1 cutoff in Hz")
+    parser.add_argument("--lpf1", type=float, default=150.0, help="static PT1 cutoff in Hz")
+    parser.add_argument("--lpf1-min", type=float, help="dynamic PT1 min cutoff in Hz")
+    parser.add_argument("--lpf1-max", type=float, help="dynamic PT1 max cutoff in Hz")
+    parser.add_argument("--expo", type=float, default=5.0, help="dynamic curve expo (0..10)")
+    parser.add_argument("--throttle", type=float, default=0.0, help="throttle for dynamic cutoff (0..1)")
     parser.add_argument("--lpf2", type=float, default=250.0, help="biquad cutoff in Hz")
     parser.add_argument("--q", type=float, default=1.0 / math.sqrt(2.0), help="biquad Q")
     args = parser.parse_args()
 
-    model = DtermFilterModel(args.fs, args.lpf1, args.lpf2, args.q)
+    lpf1 = args.lpf1
+    dynamic_desc = ""
+    if args.lpf1_min is not None and args.lpf1_max is not None:
+        t = min(1.0, max(0.0, args.throttle))
+        expo = min(1.0, max(0.0, args.expo / 10.0))
+        curve = t * (1.0 - t) * expo + t
+        lpf1 = args.lpf1_min + (args.lpf1_max - args.lpf1_min) * curve
+        dynamic_desc = (
+            f" (dynamic min={args.lpf1_min:g} max={args.lpf1_max:g} "
+            f"expo={args.expo:g} throttle={t:.2f})"
+        )
+
+    model = DtermFilterModel(args.fs, lpf1, args.lpf2, args.q)
     freqs = [10, 20, 50, 100, 150, 200, 250, 500, 1000]
     table = frequency_table(model, freqs)
     step = step_response(model)
 
     print(
-        f"fs={args.fs:.2f} Hz  LPF1(PT1)={args.lpf1:g} Hz  "
+        f"fs={args.fs:.2f} Hz  LPF1(PT1)={lpf1:.2f} Hz{dynamic_desc}  "
         f"LPF2(biquad)={args.lpf2:g} Hz  Q={args.q:.4f}"
     )
     print("\nFrequency response / group delay:")
