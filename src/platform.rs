@@ -90,16 +90,20 @@ impl Platform {
         #[cfg(feature = "accel-cal")]
         {
             // Alleen gebruiken met de drone stil op een waterpas oppervlak.
+            // Ook waterpas ondersteboven mag: dan is de verwachte z-waarde -g.
             const GRAVITY: f32 = 9.80665;
             let raw = imu.raw_initial_accel();
+            let inverted = raw.z < 0.0;
+            let expected_z = if inverted { -GRAVITY } else { GRAVITY };
             let offset = crate::types::Vec3 {
                 x: raw.x,
                 y: raw.y,
-                z: raw.z - GRAVITY,
+                z: raw.z - expected_z,
             };
             imu.set_accel_offset(offset);
             defmt::info!(
-                "ACCEL cal raw=({},{},{}) offset=({},{},{})",
+                "ACCEL cal inverted={} raw=({},{},{}) offset=({},{},{})",
+                inverted,
                 raw.x,
                 raw.y,
                 raw.z,

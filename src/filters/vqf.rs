@@ -26,8 +26,16 @@ impl VqfFilter {
 
         let accel = Vector3::new(initial_accel.x, initial_accel.y, initial_accel.z);
         let initial_orientation = if accel.norm() > f32::EPSILON {
-            UnitQuaternion::rotation_between(&accel.normalize(), &Vector3::z())
-                .unwrap_or_else(UnitQuaternion::identity)
+            let dir = accel.normalize();
+            match UnitQuaternion::rotation_between(&dir, &Vector3::z()) {
+                Some(q) => q,
+                // Precies tegengesteld (board waterpas ondersteboven): 180°
+                // om X, zodat VQF niet ten onrechte "level" denkt.
+                None => UnitQuaternion::from_axis_angle(
+                    &Vector3::x_axis(),
+                    core::f32::consts::PI,
+                ),
+            }
         } else {
             UnitQuaternion::identity()
         };
