@@ -55,6 +55,9 @@ pub static VQF_UPDATES: AtomicU32 = AtomicU32::new(0);
 /// ESC/DShot-telemetrie-diagnostiek.
 pub static ESC_RAW_SAMPLES: AtomicU32 = AtomicU32::new(0);
 pub static ESC_DECODED: AtomicU32 = AtomicU32::new(0);
+/// Nette stop voor `motor-bench` nadat de quiet-dump is geprint.
+#[cfg(feature = "motor-bench")]
+pub static MOTOR_BENCH_STOP: AtomicBool = AtomicBool::new(false);
 /// Aantal RPM-filter coefficient-updates.
 pub static RPM_COEFF_UPDATES: AtomicU32 = AtomicU32::new(0);
 

@@ -143,6 +143,8 @@ pub async fn safety() {
                     DYN_REQUESTS_SENT.swap(0, Ordering::Relaxed),
                     DYN_COEFF_UPDATES.swap(0, Ordering::Relaxed),
                 );
+                #[cfg(all(feature = "quiet-logs", feature = "motor-bench"))]
+                crate::sync::MOTOR_BENCH_STOP.store(true, Ordering::Release);
                 #[cfg(feature = "quiet-logs")]
                 break;
             }

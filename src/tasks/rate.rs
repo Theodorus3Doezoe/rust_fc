@@ -14,6 +14,9 @@ use crate::{
     types::{ControlSample, Rates},
 };
 
+#[cfg(feature = "motor-bench")]
+use crate::sync::MOTOR_BENCH_STOP;
+
 struct RateContext {
     frame: frame::Concrete,
     rate_pids: RatePID,
@@ -69,14 +72,19 @@ impl RateContext {
                 // armen, daarna langzaam ramp naar 15% throttle (PROPS ERAF!).
                 #[cfg(feature = "motor-bench")]
                 let bench_throttle = {
-                    let now = Instant::now();
-                    let start = *self.motor_bench_start.get_or_insert(now);
-                    let elapsed_us = now.duration_since(start).as_micros();
-                    if elapsed_us < 1_000_000 {
+                    if MOTOR_BENCH_STOP.load(Ordering::Acquire) {
                         0.0
                     } else {
-                        let ramp = ((elapsed_us - 1_000_000) as f32 / 1_000_000.0).min(1.0);
-                        ramp * 0.15
+                        let now = Instant::now();
+                        let start = *self.motor_bench_start.get_or_insert(now);
+                        let elapsed_us = now.duration_since(start).as_micros();
+                        if elapsed_us < 1_000_000 {
+                            0.0
+                        } else {
+                            let ramp =
+                                ((elapsed_us - 1_000_000) as f32 / 1_000_000.0).min(1.0);
+                            ramp * 0.15
+                        }
                     }
                 };
                 #[cfg(not(feature = "motor-bench"))]
