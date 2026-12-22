@@ -44,3 +44,11 @@
 - In Acro kan dit niet zinvol: zonder hoogtemeting is "omhoog" gewoon throttle met een ander jasje (handmatig blijven corrigeren)
 - Echte altitude-hold vereist een hoogtesensor: barometer (absoluut, buiten goed / binnen rumoerig) of ToF (precies 0–2m, binnen ideaal) — hardware staat nog niet op het board
 - Als de sensor er is: cascaded regeling (hoogte → verticale snelheid → throttle) als extra `FlightMode` naast Angle/Rate; stick wordt dan klimsnelheid i.p.v. gasstand
+
+## Safety/arming + VQF-init + accel-cal/flash (geparkeerd, na VQF-piekonderzoek)
+- Bij boot standaard `CALIBRATING | ATTITUDE_NOT_READY` in `arm_errors`; receiver blijft `SYSTEM.can_arm()` checken.
+- `ATTITUDE_NOT_READY` pas wissen in `attitude_task` na geldige VQF-update + tilt-check.
+- Tijdens bestaande startup gyro-calibratie ook accel middelen en daarmee VQF initiële oriëntatie geven (zodat boot schuin direct juiste tilt geeft).
+- Accelerometer-trim/level-calibratie (vlak oppervlak, offsets t.o.v. (0,0,+1g)) achter een feature.
+- Daarna persistente opslag in gereserveerde flash-sector (magic/versie/offsets/CRC), schrijven alleen disarmed.
+- Eerst nu: VQF max-piek (~297 µs t.o.v. avg ~66 µs) onderzoeken/aanpakken.
