@@ -23,6 +23,8 @@ struct RateContext {
     cycles_per_us: u32,
     last_seq: Option<u32>,
     telem_tx: Sender<'static, (usize, u64)>,
+    #[cfg(feature = "motor-bench")]
+    motor_bench_start: Option<Instant>,
 }
 
 impl RateContext {
@@ -63,12 +65,28 @@ impl RateContext {
             }
             State::Disarmed | State::Init => {
                 // Bench-testpad: doorloop PID + mixer + DShot met nul-input.
-                // `frame.apply` forceert de motoren op 0 zolang throttle <= 0.05.
+                // Met `motor-bench`: eerst 1 s throttle 0 zodat de ESC's kunnen
+                // armen, daarna langzaam ramp naar 15% throttle (PROPS ERAF!).
+                #[cfg(feature = "motor-bench")]
+                let bench_throttle = {
+                    let now = Instant::now();
+                    let start = *self.motor_bench_start.get_or_insert(now);
+                    let elapsed_us = now.duration_since(start).as_micros();
+                    if elapsed_us < 1_000_000 {
+                        0.0
+                    } else {
+                        let ramp = ((elapsed_us - 1_000_000) as f32 / 1_000_000.0).min(1.0);
+                        ramp * 0.15
+                    }
+                };
+                #[cfg(not(feature = "motor-bench"))]
+                let bench_throttle = 0.0;
+
                 self.rate_pids.reset();
                 let pid = self
                     .rate_pids
                     .update(Rates::default(), sample.gyro, self.rate_dt);
-                let _ = self.frame.apply(0.0, pid);
+                let _ = self.frame.apply(bench_throttle, pid);
             }
         }
 
@@ -116,6 +134,8 @@ pub async fn rate_task(
         cycles_per_us: (embassy_rp::clocks::clk_sys_freq() / 1_000_000).max(1),
         last_seq: None,
         telem_tx,
+        #[cfg(feature = "motor-bench")]
+        motor_bench_start: None,
     };
 
     loop {

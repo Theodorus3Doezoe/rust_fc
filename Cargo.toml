@@ -9,6 +9,7 @@ dyn-timing = []
 quiet-logs = []
 vqf-bench = []
 rpm-bench = []
+motor-bench = []
 
 [dependencies]
 biquad = "0.6.0"
