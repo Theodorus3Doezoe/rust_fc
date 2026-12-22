@@ -20,11 +20,17 @@ impl RatePID {
 
     #[inline(never)]
     #[unsafe(link_section = ".data")]
-    pub fn update(&mut self, setpoints: Rates, gyro: Rates, dt: f32) -> Rates {
+    pub fn update(
+        &mut self,
+        setpoints: Rates,
+        gyro: Rates,
+        dt: f32,
+        throttle: f32,
+    ) -> Rates {
         Rates {
-            roll: self.roll.update(setpoints.roll, gyro.roll, dt),
-            pitch: self.pitch.update(setpoints.pitch, gyro.pitch, dt),
-            yaw: self.yaw.update(setpoints.yaw, gyro.yaw, dt),
+            roll: self.roll.update(setpoints.roll, gyro.roll, dt, throttle),
+            pitch: self.pitch.update(setpoints.pitch, gyro.pitch, dt, throttle),
+            yaw: self.yaw.update(setpoints.yaw, gyro.yaw, dt, throttle),
         }
     }
 

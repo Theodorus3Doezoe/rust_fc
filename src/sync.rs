@@ -206,7 +206,9 @@ impl AtomicPid {
             ki: g.ki,
             kd: g.kd,
             i_limit: I_LIMIT,
-            dterm_cutoff_lpf1_hz: FILTER_CUTOFFS[LPF1_CUTOFF].get(),
+            dterm_lpf1_dyn_min_hz: DTERM_LPF1_DYN_MIN_HZ,
+            dterm_lpf1_dyn_max_hz: DTERM_LPF1_DYN_MAX_HZ,
+            dterm_lpf1_dyn_expo: DTERM_LPF1_DYN_EXPO,
             dterm_cutoff_lpf2_hz: FILTER_CUTOFFS[LPF2_CUTOFF].get(),
             dterm_sample_rate,
         })
@@ -232,6 +234,11 @@ pub static FILTER_CUTOFFS: [AtomicF32; 3] = [
     AtomicF32::new(150.0),
     AtomicF32::new(250.0),
 ];
+
+/// Betaflight-achtige dynamische D-term LPF1 (PT1): cutoff stijgt met throttle.
+pub const DTERM_LPF1_DYN_MIN_HZ: f32 = 75.0;
+pub const DTERM_LPF1_DYN_MAX_HZ: f32 = 150.0;
+pub const DTERM_LPF1_DYN_EXPO: f32 = 5.0;
 
 pub static STREAM_ATOMICBOOL: AtomicBool = AtomicBool::new(false);
 pub static TUNE_DIRTY: AtomicBool = AtomicBool::new(false);

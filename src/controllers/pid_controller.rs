@@ -6,7 +6,9 @@ pub struct PidConfig {
     pub ki: f32,
     pub kd: f32,
     pub i_limit: f32,
-    pub dterm_cutoff_lpf1_hz: f32,
+    pub dterm_lpf1_dyn_min_hz: f32,
+    pub dterm_lpf1_dyn_max_hz: f32,
+    pub dterm_lpf1_dyn_expo: f32,
     pub dterm_cutoff_lpf2_hz: f32,
     pub dterm_sample_rate: f32,
 }
@@ -34,7 +36,9 @@ impl PidController {
             prev_measurement: 0.0,
             dterm_filter: DtermFilter::new(
                 config.dterm_sample_rate,
-                config.dterm_cutoff_lpf1_hz,
+                config.dterm_lpf1_dyn_min_hz,
+                config.dterm_lpf1_dyn_max_hz,
+                config.dterm_lpf1_dyn_expo,
                 config.dterm_cutoff_lpf2_hz,
             ),
         })
@@ -60,7 +64,14 @@ impl PidController {
 
     #[inline(never)]
     #[unsafe(link_section = ".data")]
-    pub fn update(&mut self, setpoint: f32, gyro_measurement: f32, dt: f32) -> f32 {
+    pub fn update(
+        &mut self,
+        setpoint: f32,
+        gyro_measurement: f32,
+        dt: f32,
+        throttle: f32,
+    ) -> f32 {
+        self.dterm_filter.set_throttle(throttle);
         let error = setpoint - gyro_measurement;
 
         let p = self.config.kp * error;

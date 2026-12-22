@@ -59,8 +59,11 @@ impl RateContext {
                 if in_ts != 0 {
                     MAX_INPUT_AGE_US.fetch_max(now_us.wrapping_sub(in_ts), Ordering::Relaxed);
                 }
-                let pid = self.rate_pids.update(sp, sample.gyro, self.rate_dt);
-                let _ = self.frame.apply(self.throttle.get(), pid);
+                let throttle_now = self.throttle.get();
+                let pid = self
+                    .rate_pids
+                    .update(sp, sample.gyro, self.rate_dt, throttle_now);
+                let _ = self.frame.apply(throttle_now, pid);
             }
             State::Failsafe => {
                 self.rate_pids.reset();
@@ -93,7 +96,7 @@ impl RateContext {
                 self.rate_pids.reset();
                 let pid = self
                     .rate_pids
-                    .update(Rates::default(), sample.gyro, self.rate_dt);
+                    .update(Rates::default(), sample.gyro, self.rate_dt, bench_throttle);
                 let _ = self.frame.apply(bench_throttle, pid);
             }
         }
