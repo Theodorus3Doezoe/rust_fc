@@ -57,6 +57,20 @@
 - Spectrum/FFT-analyse en validatie van RPM-notch, dynamic notch en D-term cutoff.
 - Later USB-CDC/WebSerial-telemetrie en dashboard hiervoor hergebruiken.
 
+## Actuatorpool / logische→fysieke mapping (na eerste tests)
+- Logische motor/servo-kanalen loskoppelen van pins/PIO-SM's/PWM-slices.
+- Runtime mapping: `logical_index`, `pin`, `kind` (DShot/PWM), `reversed`; outputs alleen alloceren wat gebruikt wordt.
+- Validatie tegen RP2350-pinmux en resource-limieten (max 4 DShot op PIO0, slice-deling voor servo's).
+- Board-oriëntatie/mounting (board alignment quaternion/rotatie) configureerbaar maken i.p.v. alleen impliciete sensorassen.
+- Config later in flash (magic/versie/CRC), samen met accel-offset/actuatormap/board-rotatie.
+
+## Web-configurator / motor-test (later, bovenop actuatorpool)
+- USB-CDC-task aanzetten (usb_dev bestaat al, maar er draait nog geen taak).
+- Protocol (postcard/WebSerial): motor N op X% draaien, alles stoppen, RPM/telemetrie teruglezen.
+- Webpagina: stap voor stap output laten draaien (props eraf), fysieke motorpositie kiezen, mapping opslaan.
+- Veiligheidsinterlocks: alleen disarmed, throttle-limiet, automatische timeout, stop bij USB/linkverlies, nooit armen tijdens motor-test.
+- Configuratie in flash opslaan kan daarna samen met accel-calibratie.
+
 ## Safety/arming + VQF-init + accel-cal/flash (geparkeerd, na VQF-piekonderzoek)
 - Bij boot standaard `CALIBRATING | ATTITUDE_NOT_READY` in `arm_errors`; receiver blijft `SYSTEM.can_arm()` checken.
 - `ATTITUDE_NOT_READY` pas wissen in `attitude_task` na geldige VQF-update + tilt-check.
