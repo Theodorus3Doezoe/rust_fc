@@ -52,9 +52,9 @@
 - Bij boot standaard `CALIBRATING | ATTITUDE_NOT_READY` in `arm_errors`; receiver blijft `SYSTEM.can_arm()` checken.
 - `ATTITUDE_NOT_READY` pas wissen in `attitude_task` na geldige VQF-update + tilt-check.
 - Tijdens bestaande startup gyro-calibratie ook accel middelen en daarmee VQF initiële oriëntatie geven (zodat boot schuin direct juiste tilt geeft).
-- Accelerometer-trim/level-calibratie (vlak oppervlak, offsets t.o.v. (0,0,+1g)) achter een feature.
-- Daarna persistente opslag in gereserveerde flash-sector (magic/versie/offsets/CRC), schrijven alleen disarmed.
-- Eerst nu: VQF max-piek (~297 µs t.o.v. avg ~66 µs) onderzoeken/aanpakken.
+- Accelerometer-trim/level-calibratie (vlak oppervlak, offsets t.o.v. ±1g) achter een feature; ondersteunt waterpas rechtop en ondersteboven.
+- Stilstandscheck toegevoegd (Welford variantie/std-dev over 2 s; blijft herhalen tot sensor stil ligt).
+- Accel-offset voorlopig hardcoded in `config::ACCEL_OFFSET` uit bootlog; daarna persistente opslag in gereserveerde flash-sector (magic/versie/offsets/CRC), schrijven alleen disarmed.
 
 ## Attitude-queue / laatste-waarde optimalisatie (later)
 - Nu: attitude-taak draint de SPSC IMU-queue en middelt gyro+accel over ~5 ms (boxcar), daarna VQF.

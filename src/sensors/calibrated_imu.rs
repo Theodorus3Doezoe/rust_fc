@@ -3,6 +3,45 @@ use embedded_hal_async::spi::SpiDevice;
 
 use crate::types::{Rates, Vec3};
 
+const CALIBRATION_SAMPLES: usize = 2000;
+const CALIBRATION_SAMPLE_PERIOD_US: u64 = 1000;
+const GYRO_STD_MAX_RAD_S: f32 = 0.02;
+const ACCEL_STD_MAX_MS2: f32 = 0.15;
+
+#[derive(Clone, Copy)]
+struct ChannelStats {
+    mean: f32,
+    m2: f32,
+    n: u32,
+}
+
+impl ChannelStats {
+    const fn new() -> Self {
+        Self {
+            mean: 0.0,
+            m2: 0.0,
+            n: 0,
+        }
+    }
+
+    /// Welford-update: stabiele online variantie zonder alle samples op te slaan.
+    fn add(&mut self, x: f32) {
+        self.n += 1;
+        let n = self.n as f32;
+        let delta = x - self.mean;
+        self.mean += delta / n;
+        self.m2 += delta * (x - self.mean);
+    }
+
+    fn std_dev(&self) -> f32 {
+        if self.n > 1 {
+            libm::sqrtf(self.m2 / (self.n as f32 - 1.0))
+        } else {
+            0.0
+        }
+    }
+}
+
 pub struct CalibratedImu<I> {
     inner_imu: I,
     gyro_offset: Vec3,
@@ -36,45 +75,78 @@ impl<I> CalibratedImu<I> {
     where
         I: Imu<SPI>,
     {
-        defmt::info!("Calibrating imu keep device still");
-        embassy_time::Timer::after_millis(100).await;
+        let mut attempt: u32 = 1;
 
-        let mut sum_x = 0.0;
-        let mut sum_y = 0.0;
-        let mut sum_z = 0.0;
-        let mut acc_x = 0.0;
-        let mut acc_y = 0.0;
-        let mut acc_z = 0.0;
+        loop {
+            defmt::info!("Calibrating imu keep device still (attempt {})", attempt);
+            embassy_time::Timer::after_millis(100).await;
 
-        const SAMPLES: usize = 1000;
+            let mut gyro = [ChannelStats::new(); 3];
+            let mut accel = [ChannelStats::new(); 3];
 
-        for _ in 0..SAMPLES {
-            let burst = self.inner_imu.read_burst().await?;
+            for _ in 0..CALIBRATION_SAMPLES {
+                let burst = self.inner_imu.read_burst().await?;
 
-            sum_x += burst.gyro.roll;
-            sum_y += burst.gyro.pitch;
-            sum_z += burst.gyro.yaw;
+                gyro[0].add(burst.gyro.roll);
+                gyro[1].add(burst.gyro.pitch);
+                gyro[2].add(burst.gyro.yaw);
+                accel[0].add(burst.accel.x);
+                accel[1].add(burst.accel.y);
+                accel[2].add(burst.accel.z);
 
-            acc_x += burst.accel.x;
-            acc_y += burst.accel.y;
-            acc_z += burst.accel.z;
+                embassy_time::Timer::after_micros(CALIBRATION_SAMPLE_PERIOD_US).await;
+            }
 
-            embassy_time::Timer::after_micros(1000).await;
+            let gyro_std = [gyro[0].std_dev(), gyro[1].std_dev(), gyro[2].std_dev()];
+            let accel_std = [
+                accel[0].std_dev(),
+                accel[1].std_dev(),
+                accel[2].std_dev(),
+            ];
+            defmt::info!(
+                "Calibration std: gyro=({},{},{}) rad/s accel=({},{},{}) m/s2",
+                gyro_std[0],
+                gyro_std[1],
+                gyro_std[2],
+                accel_std[0],
+                accel_std[1],
+                accel_std[2]
+            );
+
+            let still = gyro_std.iter().all(|v| *v <= GYRO_STD_MAX_RAD_S)
+                && accel_std.iter().all(|v| *v <= ACCEL_STD_MAX_MS2);
+
+            if !still {
+                defmt::warn!(
+                    "Calibration rejected: motion detected (attempt {}), retrying",
+                    attempt
+                );
+                attempt += 1;
+                continue;
+            }
+
+            self.gyro_offset = Vec3 {
+                x: gyro[0].mean,
+                y: gyro[1].mean,
+                z: gyro[2].mean,
+            };
+            self.initial_accel = Vec3 {
+                x: accel[0].mean,
+                y: accel[1].mean,
+                z: accel[2].mean,
+            };
+
+            defmt::info!(
+                "Calibration sucessfull: gyro=({},{},{}) accel_raw=({},{},{})",
+                self.gyro_offset.x,
+                self.gyro_offset.y,
+                self.gyro_offset.z,
+                self.initial_accel.x,
+                self.initial_accel.y,
+                self.initial_accel.z
+            );
+            return Ok(());
         }
-
-        self.gyro_offset = Vec3 {
-            x: sum_x / SAMPLES as f32,
-            y: sum_y / SAMPLES as f32,
-            z: sum_z / SAMPLES as f32,
-        };
-        self.initial_accel = Vec3 {
-            x: acc_x / SAMPLES as f32,
-            y: acc_y / SAMPLES as f32,
-            z: acc_z / SAMPLES as f32,
-        };
-
-        defmt::info!("Calibration sucessfull: {}", self.gyro_offset);
-        Ok(())
     }
 
     pub fn raw_initial_accel(&self) -> Vec3 {

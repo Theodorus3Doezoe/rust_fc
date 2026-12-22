@@ -83,9 +83,12 @@ impl Platform {
                 SYSTEM.clear_arm_error(ArmBlockFlags::CALIBRATING);
             }
             Err(_) => {
-                defmt::warn!("IMU Calibration failed, keep drone steady");
+                defmt::warn!("IMU calibration failed (sensor read error), keep drone steady");
             }
         }
+
+        #[cfg(not(feature = "accel-cal"))]
+        imu.set_accel_offset(crate::config::ACCEL_OFFSET);
 
         #[cfg(feature = "accel-cal")]
         {

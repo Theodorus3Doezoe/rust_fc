@@ -71,6 +71,14 @@ pub const TARGET_RATE_HZ: f32 = 4_000.0;
 pub const TARGET_ATTITUDE_RATE_HZ: f32 = 500.0;
 pub const GYRO_FILTER_CUTOFF_HZ: f32 = 80.0;
 
+/// Tijdelijke hardcoded accel-offset uit de bootlog (board waterpas
+/// ondersteboven, dus `inverted=true`). Later vervangen door flash-opslag.
+pub const ACCEL_OFFSET: crate::types::Vec3 = crate::types::Vec3 {
+    x: -0.15835215,
+    y: 0.057748422,
+    z: 0.064536095,
+};
+
 #[derive(Clone, Copy, Debug)]
 pub struct RateDivider {
     pub divisor: u32,
