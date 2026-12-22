@@ -236,8 +236,10 @@ pub static FILTER_CUTOFFS: [AtomicF32; 3] = [
 ];
 
 /// Betaflight-achtige dynamische D-term LPF1 (PT1): cutoff stijgt met throttle.
-pub const DTERM_LPF1_DYN_MIN_HZ: f32 = 75.0;
-pub const DTERM_LPF1_DYN_MAX_HZ: f32 = 150.0;
+/// Baseline gekozen met tools/dterm_filter_analysis.py: ~2 ms delay bij idle,
+/// ~20 dB demping op 500 Hz bij volle throttle; later tunen met echte gyrodata.
+pub const DTERM_LPF1_DYN_MIN_HZ: f32 = 100.0;
+pub const DTERM_LPF1_DYN_MAX_HZ: f32 = 200.0;
 pub const DTERM_LPF1_DYN_EXPO: f32 = 5.0;
 
 pub static STREAM_ATOMICBOOL: AtomicBool = AtomicBool::new(false);
