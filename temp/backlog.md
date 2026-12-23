@@ -70,6 +70,26 @@
 - Webpagina: stap voor stap output laten draaien (props eraf), fysieke motorpositie kiezen, mapping opslaan.
 - Veiligheidsinterlocks: alleen disarmed, throttle-limiet, automatische timeout, stop bij USB/linkverlies, nooit armen tijdens motor-test.
 - Configuratie in flash opslaan kan daarna samen met accel-calibratie.
+- Zelfde configurator voor frame/template kiezen, custom outputmapping en eventueel module-configuratie.
+
+## Vehicle/frame-abstractie: rotary wing, fixed wing, rover (later)
+- Frame niet hard aan tri-copter/motor-mixer vastmaken: gezamenlijke control-/mixer-interface met meerdere vehicle-types.
+- Rotary wing: bestaande tri/quad etc.; fixed wing: motoren + servo's (aileron/elevator/rudder/throttle); rover: drive/throttle + steering-servo of differentieel.
+- Per type aangeven welke capabilities/outputs en sensoren nodig zijn; veilige arming-/failsafe-regels verschillen per type (bijv. rover hoeft niet tilt-check zoals multicopter, maar wel neutrale input/rem).
+- Templates per frame (bijv. quad X, tri, fixed-wing, rover) met logische posities en mixer-relaties.
+
+## Module-ondersteuning via capabilities + vast contract/interface
+- Modules (bijv. dropper, GPS, sensor, extra actuator) exposen een manifest/capabilities: module-type, protocolversie, benodigde resources (UART/I2C/GPIO), commando's/telemetrie.
+- Vast contract/interface per capability (bijv. `Dropper` met `arm/release/status`, `ServoOutput`, `GpsFix`), zodat frame/FC alleen tegen capabilities praat.
+- Startup discovery/probing op buses (UART/I2C) en koppeling aan de juiste driver; afwezig/onbekend/fout zichtbaar in centrale module-status.
+- Eerste testmodule: dropper via UART met startup-herkenning en veilige interlock (alleen disarmed/arming-schakelaar).
+
+## Frame-/EEPROM-identiteit en outputmapping (later)
+- Frame-descriptor met: frame-type/template, oriented logical outputs (bijv. quad: motor 0 links-voor, 1 rechts-voor, 2 links-achter, 3 rechts-achter of custom), fysieke pin/PIO/PWM-mapping, omkering, board-oriëntatie, versie/magic/CRC.
+- Bij boot: descriptor lezen en valideren → actuatorpool/frame/mixer configureren; bij ontbreken/corrupt terugvallen op default/template of web-config.
+- Overschrijven kan via web-configurator (custom frame/template) en later via flash/EEPROM-write; schrijven alleen disarmed.
+- EEPROM nog niet aanwezig: eerst abstractie `FrameConfigSource` (hardcoded/template, USB-CDC-bericht, flash-sector, I2C-EEPROM).
+- Emulatie-opties: (1) hardcoded/compile-time template voor parser/actuatorpool-tests; (2) USB-CDC/WebSerial gestuurd frame-descriptor; (3) spare MCU als I2C-slave op bijv. 0x50 die 24Cxx-EEPROM-readgedrag nabootst (adres schrijven + N bytes lezen); (4) UART-module/MCU die descriptor verstuurt. Voor echte 24Cxx-compatibiliteit is I2C-slave-emulatie het meest realistisch; USB is het minste hardwarewerk.
 
 ## Safety/arming + VQF-init + accel-cal/flash (geparkeerd, na VQF-piekonderzoek)
 - Bij boot standaard `CALIBRATING | ATTITUDE_NOT_READY` in `arm_errors`; receiver blijft `SYSTEM.can_arm()` checken.
