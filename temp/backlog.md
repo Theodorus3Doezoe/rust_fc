@@ -79,10 +79,12 @@
 - Templates per frame (bijv. quad X, tri, fixed-wing, rover) met logische posities en mixer-relaties.
 
 ## Module-ondersteuning via capabilities + vast contract/interface
-- Modules (bijv. dropper, GPS, sensor, extra actuator) exposen een manifest/capabilities: module-type, protocolversie, benodigde resources (UART/I2C/GPIO), commando's/telemetrie.
+- Modules (bijv. dropper, GPS, sensor, extra actuator) exposen een manifest/capabilities: module-type, protocolversie, benodigde resources, commando's/telemetrie.
 - Vast contract/interface per capability (bijv. `Dropper` met `arm/release/status`, `ServoOutput`, `GpsFix`), zodat frame/FC alleen tegen capabilities praat.
-- Startup discovery/probing op buses (UART/I2C) en koppeling aan de juiste driver; afwezig/onbekend/fout zichtbaar in centrale module-status.
-- Eerste testmodule: dropper via UART met startup-herkenning en veilige interlock (alleen disarmed/arming-schakelaar).
+- Transportlaag gescheiden van module-contract: **uiteindelijk CAN**, **testen via UART**. Zelfde manifest/commando/telemetrie-payload, andere link-driver (framing/IDs/flow control per transport).
+- CAN-driver later board-specifiek invullen (RP2350 heeft geen ingebouwde CAN-controller; externe CAN-controller of board-oplossing kiezen); UART-driver eerst bouwen voor snelle module-tests.
+- Startup discovery/probing op de actieve bus (eerst UART, later CAN) en koppeling aan de juiste driver; afwezig/onbekend/fout zichtbaar in centrale module-status.
+- Eerste testmodule: dropper met startup-herkenning en veilige interlock (alleen disarmed/arming-schakelaar), eerst over UART getest.
 
 ## Frame-/EEPROM-identiteit en outputmapping (later)
 - Frame-descriptor met: frame-type/template, oriented logical outputs (bijv. quad: motor 0 links-voor, 1 rechts-voor, 2 links-achter, 3 rechts-achter of custom), fysieke pin/PIO/PWM-mapping, omkering, board-oriëntatie, versie/magic/CRC.
